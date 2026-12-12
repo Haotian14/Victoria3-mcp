@@ -175,6 +175,20 @@
    ],
    "techs": []
   },
+  "building_cathedral_of_christ_the_savior": {
+   "buildable": false,
+   "construction": null,
+   "expandable": false,
+   "group": "bg_monuments_hidden",
+   "name": {
+    "en": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!",
+    "zh": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!"
+   },
+   "pmgs": [
+    "pmg_dummy"
+   ],
+   "techs": []
+  },
   "building_central_park": {
    "buildable": false,
    "construction": null,
@@ -314,6 +328,40 @@
    "techs": [
     "urbanization"
    ]
+  },
+  "building_copper_mine": {
+   "buildable": true,
+   "construction": 400,
+   "expandable": true,
+   "group": "bg_mining",
+   "name": {
+    "en": "Copper Mines",
+    "zh": "铜矿"
+   },
+   "pmgs": [
+    "pmg_mining_equipment_building_copper_mine",
+    "pmg_explosives_building_copper_mine",
+    "pmg_steam_automation_building_copper_mine",
+    "pmg_train_automation_building_copper_mine"
+   ],
+   "techs": [
+    "shaft_mining"
+   ]
+  },
+  "building_cossack_host": {
+   "buildable": false,
+   "construction": null,
+   "expandable": false,
+   "group": "bg_cossack_host",
+   "name": {
+    "en": "Cossack Host",
+    "zh": "哥萨克军团"
+   },
+   "pmgs": [
+    "pmg_base_building_cossack_host",
+    "pmg_special_building_cossack_host"
+   ],
+   "techs": []
   },
   "building_cotton_plantation": {
    "buildable": true,
@@ -641,6 +689,20 @@
     "pneumatic_tools"
    ]
   },
+  "building_grand_kremlin_palace": {
+   "buildable": false,
+   "construction": null,
+   "expandable": false,
+   "group": "bg_monuments_hidden",
+   "name": {
+    "en": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!",
+    "zh": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!"
+   },
+   "pmgs": [
+    "pmg_dummy"
+   ],
+   "techs": []
+  },
   "building_hagia_sophia": {
    "buildable": false,
    "construction": 2500,
@@ -775,6 +837,20 @@
    "techs": [
     "ironclad_tech"
    ]
+  },
+  "building_kizhi_pogost": {
+   "buildable": false,
+   "construction": null,
+   "expandable": false,
+   "group": "bg_monuments_hidden",
+   "name": {
+    "en": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!",
+    "zh": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!"
+   },
+   "pmgs": [
+    "pmg_dummy"
+   ],
+   "techs": []
   },
   "building_lead_mine": {
    "buildable": true,
@@ -1346,6 +1422,20 @@
    ],
    "techs": []
   },
+  "building_saint_isaacs_cathedral": {
+   "buildable": false,
+   "construction": null,
+   "expandable": false,
+   "group": "bg_monuments_hidden",
+   "name": {
+    "en": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!",
+    "zh": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!"
+   },
+   "pmgs": [
+    "pmg_dummy"
+   ],
+   "techs": []
+  },
   "building_shipyard": {
    "buildable": true,
    "construction": 600,
@@ -1839,7 +1929,21 @@
     "pmg_base_building_white_house"
    ],
    "techs": []
+  },
+  "building_winter_palace": {
+   "buildable": false,
+   "construction": null,
+   "expandable": false,
+   "group": "bg_monuments_hidden",
+   "name": {
+    "en": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!",
+    "zh": "#This is a dummy building that serve no gameplay mechanical purpose but still need to be reacted to by city hub graphics. It (and this text) should never show up in the UI#!"
+   },
+   "pmgs": [
+    "pmg_dummy"
+   ],
+   "techs": []
   }
  },
- "game_version": "1.13.11"
+ "game_version": "1.15.1"
 }

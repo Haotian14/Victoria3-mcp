@@ -12,14 +12,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from agent import runner  # noqa: E402
 from agent.bridge import Bridge  # noqa: E402
 from agent.game import Clock, available_memory_gb, launch, running, wait_in_game  # noqa: E402
+from agent.session import SessionService  # noqa: E402
 
 
 def main() -> int:
@@ -30,50 +31,56 @@ def main() -> int:
     ap.add_argument("--tag", default="", help="载入后用控制台 tag 命令换成这个国家")
     ap.add_argument("--baseline", action="store_true", help="不做任何动作，只记录")
     ap.add_argument("--advise", action="store_true", help="只打印本月计划")
+    ap.add_argument("--json", action="store_true", help="预览完整计划与拒绝明细")
     ap.add_argument("--label", default="")
     args = ap.parse_args()
-
     b = Bridge()
+    session = SessionService(b)
+    with session.write():
+        return run(args, b, session)
+
+
+def run(args, b: Bridge, session: SessionService) -> int:
+    if not 1 <= args.months <= 1200:
+        raise ValueError("months 必须在 1–1200 之间")
+    log = sys.stderr if args.advise and getattr(args, "json", False) else sys.stdout
     if args.save and not running():
         free = available_memory_gb()
-        print(f"启动前可用物理内存 {free:.2f} GB（要求 ≥8 GB）", flush=True)
+        print(f"启动前可用物理内存 {free:.2f} GB（要求 ≥8 GB）", file=log, flush=True)
         if free < 8:
             raise RuntimeError("可用内存不足 8GB，未启动游戏")
     if args.save:
-        print(f"重启游戏并载入 {args.save} ……")
+        session.reset()
+        print(f"重启游戏并载入 {args.save} ……", file=log)
         launch(save=args.save, restart=True, autosave="yearly")
     wait_in_game(b)
     Clock(b).pause()
     if args.tag:
+        session.reset()
         r = b.console(f"tag {args.tag}")
-        print(f"tag {args.tag}：{r.get('output') or r.get('ok')}")
+        print(f"tag {args.tag}：{r.get('output') or r.get('ok')}", file=log)
 
     if args.advise:
-        snap, plan = runner.advise(b)
+        snap, plan = session.advise()
+        if getattr(args, "json", False):
+            print(json.dumps(plan.to_dict(), ensure_ascii=False, allow_nan=False))
+            return 0
         print(f"[{snap.date}] {snap.name}")
-        for line in plan.summary(10):
+        for line in plan.summary():
             print(" ", line)
         return 0
 
     label = args.label or ("baseline" if args.baseline else "strategy")
     if args.tag:
         label += f":{args.tag}"
-    s = runner.play(b, args.months, verbose=print, label=label, act=not args.baseline)
+    s = session.play(args.months, verbose=print, label=label, act=not args.baseline)
     sm, em = s["start_metrics"] or {}, s["end_metrics"] or {}
     print(f"\n{s['country']} {s['start']} → {s['end']}（{s['months']} 个月，{s['seconds']} 秒）：{s['stopped']}")
     for k in ("gdp", "money", "construction", "sol", "literacy", "population"):
         print(f"  {k:13} {sm.get(k)} → {em.get(k)}")
     print(f"  动作 {s['actions']}")
-    return 0
+    return 1 if s["stopped"].startswith("出错") else 0
 
 
 if __name__ == "__main__":
-    import msvcrt
-    os.makedirs(runner.LOG_DIR, exist_ok=True)
-    with open(os.path.join(runner.LOG_DIR, "play.lock"), "a+b") as lock:
-        lock.seek(0)
-        try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            raise SystemExit("已有 play.py 长 run 在运行，禁止并行启动")
-        sys.exit(main())
+    sys.exit(main())

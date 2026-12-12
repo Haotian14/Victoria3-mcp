@@ -69,9 +69,11 @@ class LawCommitments:
                                             (a[0] == '1' or a[1] == '1') and a[2:] == [own, target] for a in articles)))
         return out
 
-    def retire_completed(self, active_laws: set[str]) -> ActionResult | None:
+    def retire_completed(self, active_laws: set[str], target: str | None = None) -> ActionResult | None:
         """只退出已完成、已解绑定且没有附带权益/退出惩罚的纯承诺+转账。"""
         for r in self.records():
+            if target is not None and r['name'] != target:
+                continue
             if (r['status'] == 'pending' or r['law'] not in active_laws or not r['simple_transfer']
                     or r['binding_days_left'] is None or r['binding_days_left'] > 0):
                 continue
@@ -116,7 +118,8 @@ class LawCommitments:
         name = f"法律承诺 {law}（{partner}）"
         existing = [r for r in self.records() if r["law"] == law]
         if existing:
-            return ActionResult(True, name, "已是存续承诺（含冻结/未履约），不重复付费", existing, existing)
+            return ActionResult(True, name, "已是存续承诺（含冻结/未履约），不重复付费", existing, existing,
+                                status="noop")
         own = self.b.read(f"[{PLAYER}.GetTagName]")
         ref = [(Actions(self.b).country_ref(partner), 0)]
         self.b.exec(f"InformationPanelBar.OpenTreatyDraftPanelForNewDraft({PLAYER}.Self,Country.Self)", ref)
@@ -172,7 +175,7 @@ class LawCommitments:
             raise GameError("条约条款/方向/金额核验失败，未发送")
         if not approve(amount):
             self._clear_offers(path)
-            return ActionResult(False, name, f"每周转账{amount:g}未通过实时预算/履约条件")
+            return ActionResult(False, name, f"每周转账{amount:g}未通过实时预算/履约条件", status="blocked")
         self.b.exec("Execute(TreatyDraft.SendProposal)", path)
         # 不再调用SendProposal；超时后也只能检查，不能重发。
         for _ in range(12):
@@ -183,7 +186,7 @@ class LawCommitments:
                 return ActionResult(True, name, f"{found[0]['status']}，持续转账{amount:g}/周", None, found[0])
             time.sleep(.1)
         return ActionResult(False, name, "已下发但未确认提案；禁止立即重发",
-                            None, dict(status="unconfirmed", law=law, partner=partner, weekly=amount))
+                            None, dict(status="unconfirmed", law=law, partner=partner, weekly=amount), status="unknown")
 
     def _clear_offers(self, path: list) -> None:
         """只清理本次新建、尚未发送的草稿，退出时不遗留空输入条款。"""

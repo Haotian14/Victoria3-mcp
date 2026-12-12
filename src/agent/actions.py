@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Callable
 
 from agent import gamedata
-from agent.bridge import IGS, PLAYER, PLAYER_MUT, Bridge, GameError, number, plain
-from agent.observe import STATES, TAX_LEVELS, Snapshot, _name_index, interest_groups
+from agent.bridge import IGS, PLAYER, PLAYER_MUT, Bridge, BridgeError, GameError, number, plain
+from agent.observe import (STATES, TAX_LEVELS, Snapshot, _name_index, interest_groups,
+                           GOV_QUEUE, PRIVATE_QUEUE, QUEUE_FIELDS, construction_queue as queue_rows)
 
 PM_GROUPS = "Building.AccessProductionMethodGroups"
 PM_OPTIONS = "ProductionMethodGroup.AccessBuildingProductionMethods(Building.Self)"
@@ -55,7 +57,7 @@ JOURNAL_FIELDS = ["JournalEntry.GetType.GetKey", "JournalEntry.GetName", "Journa
                   "JournalEntry.HasProgressBar", "JournalEntry.GetGoalProgressValue",
                   "JournalEntry.GetGoalProgressPercent", "JournalEntry.GetTotalGoalValue",
                   "JournalEntry.GetTimeoutDaysLeft", "JournalEntry.IsProgressing",
-                  "JournalEntry.CanComplete", "JournalEntry.GetGoalDesc"]
+                  "JournalEntry.CanConcludeRegular", "JournalEntry.GetGoalDesc"]
 JE_BUTTONS = "JournalEntry.GetScriptedButtons"      # 只含可见的按钮
 JE_BARS = "JournalEntry.GetScriptedProgressBars"    # 脚本进度条（如“赢得认可 0/200”）
 BUTTON_CMD = "ScriptedButton.ExecuteEffect"
@@ -131,12 +133,6 @@ PLAY_SIDES = ("IsInitiatorOrBacker", "IsTargetOrBacker", "IsInitiatorLeaning", "
 # 外交行动的核实：协定是否生效、还能否再发、原因、两国关系（一次性的行动如驱逐外交官看关系与可用性）
 DIPLO_PROBES = ["DiplomaticAction.IsActivePact", "IsValid(DiplomaticAction.ExecuteAction)",
                 "GetDesc(DiplomaticAction.ExecuteAction)", f"{PLAYER}.GetRelationsWith(Country.Self)"]
-GOV_QUEUE = f"{PLAYER_MUT}.AccessGovernmentConstructionQueue"
-PRIVATE_QUEUE = f"{PLAYER_MUT}.AccessPrivateConstructionQueue"
-QUEUE_FIELDS = ["ConstructionQueueElement.GetBuilding.GetBuildingType.GetKey",
-                "ConstructionQueueElement.GetState.GetNameNoFormatting",
-                "ConstructionQueueElement.GetWeeksLeft", "ConstructionQueueElement.IsCurrentlyUnderConstruction",
-                "ConstructionQueueElement.GetBaseConstructionSpeed"]
 LAW_LISTS = ("AccessActivePowerStructureLaws", "AccessActiveEconomyLaws", "AccessActiveHumanRightsLaws",
              "AccessActiveOtherLaws")
 
@@ -171,6 +167,16 @@ def _diff(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in a.items() if b.get(k) != v}
 
 
+class ActionStatus(str, Enum):
+    """区分执行效果与控制器阻挡；UNKNOWN 表示已发送但尚未核验。"""
+
+    APPLIED = "applied"
+    NOOP = "noop"
+    BLOCKED = "blocked"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
 @dataclass
 class ActionResult:
     ok: bool
@@ -178,6 +184,15 @@ class ActionResult:
     detail: str = ""
     before: Any = None
     after: Any = None
+    status: ActionStatus | None = None
+
+    def __post_init__(self) -> None:
+        self.status = ActionStatus(self.status) if self.status is not None else (
+            ActionStatus.APPLIED if self.ok else ActionStatus.REJECTED)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"ok": self.ok, "status": self.status.value, "action": self.action,
+                "detail": self.detail, "before": self.before, "after": self.after}
 
     def __str__(self) -> str:
         mark = "✓" if self.ok else "✗"
@@ -208,20 +223,39 @@ class Actions:
         """expect 为 None 时只要求前后读数不同（开关类命令没有固定的目标值）。
         stmt 给定时执行它而不是 Execute(cmd)（界面 onclick 不经 Execute 的，如外交行动），前置仍按 IsValid(cmd)。"""
         before = probe()
+        def available(value):
+            if value is None:
+                return False
+            if isinstance(value, (list, tuple)):
+                return all(available(item) for item in value)
+            if isinstance(value, dict):
+                return all(available(item) for item in value.values())
+            return True
+
+        if not available(before):
+            return ActionResult(False, name, "执行前核验读数缺失，未发送命令", before, before,
+                                status=ActionStatus.BLOCKED)
         if expect is not None and expect(before):
-            return ActionResult(True, name, "已是目标状态", before, before)
+            return ActionResult(True, name, "已是目标状态", before, before, status=ActionStatus.NOOP)
         if self.b.read(f"[IsValid({cmd})]", path) != "1":
             return ActionResult(False, name, f"不可执行：{self._why_not(cmd, path) or '游戏判定不可用'}", before, before)
-        self.b.exec(stmt or f"Execute({cmd})", path)
+        try:
+            self.b.exec(stmt or f"Execute({cmd})", path)
+        except BridgeError as exc:
+            return ActionResult(False, name, f"命令发送结果不明，需先核对状态：{exc}", before, None,
+                                status=ActionStatus.UNKNOWN)
         done = expect or (lambda v: v != before)
         after = before
         t0 = time.time()
         while time.time() - t0 < wait:
-            after = probe()
-            if done(after):
+            try:
+                after = probe()
+            except (GameError, BridgeError):
+                after = None
+            if available(after) and done(after):
                 return ActionResult(True, name, "", before, after)
             time.sleep(0.1)
-        return ActionResult(False, name, "已执行但没看到生效", before, after)
+        return ActionResult(False, name, "已执行但没看到生效", before, after, status=ActionStatus.UNKNOWN)
 
     def command(self, cmd: str, probe: str | Callable[[], Any], path=None, target: str | None = None,
                 probe_path=None, name: str = "", wait: float = 1.5) -> ActionResult:
@@ -531,7 +565,7 @@ class Actions:
             if after != before:
                 return ActionResult(True, name, "", before, after)
             time.sleep(0.1)
-        return ActionResult(False, name, "已执行但没看到生效", before, after)
+        return ActionResult(False, name, "已执行但没看到生效", before, after, status=ActionStatus.UNKNOWN)
 
     # ------------------------------------------------------------ 人物：将领
     def commanders(self, admirals: bool = False, offers: bool = False) -> list[dict[str, Any]]:
@@ -725,7 +759,8 @@ class Actions:
             entries.append({"key": key, "name": name, "progress": progress,
                             "has_progress": has_bar == "1", "progress_value": value,
                             "progress_percent": pct, "goal_total": total, "timeout_days": timeout,
-                            "progressing": progressing == "1", "can_complete": can_complete == "1",
+                            "progressing": progressing == "1", "can_complete": None,
+                            "can_conclude_regular": can_complete == "1" if can_complete in ("0", "1") else None,
                             "goal": goal, "bars": bars,
                             "buttons": [{"name": plain(n), "possible": v == "1"} for n, v in buttons]})
         decisions = [{"name": plain(n), "possible": v == "1"}
@@ -848,10 +883,7 @@ class Actions:
     # ------------------------------------------------------------ 经济：建造队列
     def construction_queue(self, private: bool = False) -> list[dict[str, Any]]:
         """政府（或私人）建造队列，按队列顺序。"""
-        rows = self.b.rows(PRIVATE_QUEUE if private else GOV_QUEUE, QUEUE_FIELDS)
-        return [{"index": i, "building": k, "state": plain(s), "weeks_left": w,
-                 "under_construction": u == "1", "points": number(p) or 0}
-                for i, (k, s, w, u, p) in enumerate(rows)]
+        return queue_rows(self.b, private)
 
     def _queue_keys(self, lst: str) -> list[tuple[str, str]]:
         return [(r[0], plain(r[1])) for r in self.b.rows(lst, QUEUE_FIELDS[:2])]
@@ -912,7 +944,7 @@ class Actions:
             return ActionResult(False, name, f"玩家没有州 {state}")
         active = self._decrees(spath)
         if decree in active:                     # GetPotentialDecrees 不含已生效的，先查现有的
-            return ActionResult(True, name, f"已是目标状态（现有：{active}）", active, active)
+            return ActionResult(True, name, f"已是目标状态（现有：{active}）", active, active, status=ActionStatus.NOOP)
         path, names = self._find("State.GetPotentialDecrees", "DecreeType.GetNameNoFormatting", decree, path=spath)
         if not path:
             return ActionResult(False, name, f"可颁布的法令：{names}")
@@ -1030,7 +1062,7 @@ class Actions:
         name = f"改组政府为 {'、'.join(want)}"
         before = probe()
         if before == want:
-            return ActionResult(True, name, "已是目标状态", before, before)
+            return ActionResult(True, name, "已是目标状态", before, before, status=ActionStatus.NOOP)
         if len(want) != len(members):
             return ActionResult(False, name, "利益集团下标越界", before, before)
         self.b.reform_government(members)
@@ -1041,7 +1073,7 @@ class Actions:
             if after == want:
                 return ActionResult(True, name, "", before, after)
             time.sleep(0.1)
-        return ActionResult(False, name, "已执行但没看到生效", before, after)
+        return ActionResult(False, name, "已执行但没看到生效", before, after, status=ActionStatus.UNKNOWN)
 
     # ------------------------------------------------------------ 法律
     def enact_law(self, law: str, snap: Snapshot) -> ActionResult:
@@ -1054,7 +1086,7 @@ class Actions:
         if current is None:
             return ActionResult(False, f"推行 {law}", f"本国没有法律组 {group}")
         if current.key == law:
-            return ActionResult(True, f"推行 {law}", "已是现行法律", law, law)
+            return ActionResult(True, f"推行 {law}", "已是现行法律", law, law, status=ActionStatus.NOOP)
         names = {n for n in (info.get("name") or {}).values()}
         alts = self.b.rows(LAW_ALTERNATIVES, ["Law.GetLawType.GetName"], path=current.path)
         idx = next((i for i, (n,) in enumerate(alts) if plain(n) in names), None)
@@ -1064,6 +1096,11 @@ class Actions:
 
         def probe():
             try:
+                active = self.b.read(f"[{PLAYER}.IsEnactingLaw]")
+                if active == "0":
+                    return ""  # Known empty slot, distinct from a failed getter.
+                if active != "1":
+                    return None
                 n = plain(self.b.read(f"[{PLAYER}.GetLawBeingEnacted.GetLawType.GetName]"))
             except GameError:
                 return None
@@ -1103,7 +1140,7 @@ class Actions:
             if pm not in options:
                 continue
             if acceptable and cur in acceptable:
-                return ActionResult(True, name, f"现行 {cur} 已可接受", cur, cur)
+                return ActionResult(True, name, f"现行 {cur} 已可接受", cur, cur, status=ActionStatus.NOOP)
             ppath = gpath + [(PM_OPTIONS, options.index(pm))]
             probe = lambda: self.b.read("[Building.AccessProductionMethod(ProductionMethodGroup.Self).GetKey]", gpath)
             return self._run(name, "ProductionMethod.GetSwitch(Building.Self)", probe, lambda v: v == pm, path=ppath)

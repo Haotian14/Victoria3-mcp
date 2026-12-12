@@ -11,9 +11,11 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import sys
-from typing import Any
+from typing import Any, Literal, get_type_hints
+from pydantic import TypeAdapter
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -21,14 +23,16 @@ if __package__ in (None, ""):
 
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
-from agent import gamedata, observe, paths, pdx, runner, save, state  # noqa: E402
-from agent.actions import Actions, ActionResult  # noqa: E402
+from agent import gamedata, observe, paths, pdx, save, state  # noqa: E402
+from agent.actions import ActionResult  # noqa: E402
 from agent.coverage import Coverage  # noqa: E402
 from agent.bridge import Bridge, BridgeError, GameError, plain  # noqa: E402
-from agent.game import Clock, launch, wait_in_game  # noqa: E402
+from agent.game import Clock, launch, running, wait_in_game  # noqa: E402
 from agent.strategy import economy  # noqa: E402
+from agent.session import SessionService  # noqa: E402
 
 bridge = Bridge()
+sessions = SessionService(bridge)
 
 # act 里参数放在 params 的动作：Actions 方法名 → 参数说明
 ACT_PARAMS = {
@@ -150,7 +154,10 @@ ACT_PARAMS = {
 server = MCPServer(
     name="victoria3",
     instructions=(
-        "《维多利亚 3》单机辅助。当前为第一阶段：只读 —— 查游戏定义、算建筑经济账、读文本存档。\n"
+        "《维多利亚 3》单机辅助：读取局面、预览策略、执行玩家动作或自动游玩。\n"
+        "用 get_state 读取局面，advise 预览完整计划和预算，step 执行一次，play 推进多月。\n"
+        "act 或领域工具可手动操作。play/step 共享持久会话与游戏日期冷却；同日重复 step 返回已完成结果。\n"
+        "已知读档或手动恢复后可用 reset_session 清除旧控制记忆。结果未知时先核验游戏，勿盲目重试。\n"
         "id 一律是游戏内部 id（building_food_industry、pm_bakery、grain）；不知道 id 先用 search。\n"
         "仅用于单机游玩，不得用于多人模式。"
     ),
@@ -303,27 +310,43 @@ def country_state(path: str = "", states_limit: int = 12) -> dict[str, Any]:
     "baseline=true 时不做任何动作，只记录指标（对照组）。结果追加到 logs/runs.jsonl。"
 ))
 def play(months: int = 12, save: str = "", tag: str = "", baseline: bool = False) -> dict[str, Any]:
-    if save:
-        launch(save=save, restart=True, autosave="yearly")
-    wait_in_game(bridge)
-    Clock(bridge).pause()
-    if tag:
-        bridge.console(f"tag {tag}")
-    label = ("baseline" if baseline else "strategy") + (f":{tag}" if tag else "")
-    s = runner.play(bridge, months, label=label, act=not baseline)
-    s.pop("history", None)
-    return s
+    if not isinstance(months, int) or isinstance(months, bool) or not 1 <= months <= 1200:
+        raise ValueError("months 必须是 1–1200 的整数")
+    with sessions.write():
+        if save:
+            sessions.reset()
+            launch(save=save, restart=True, autosave="yearly")
+        wait_in_game(bridge)
+        if tag:
+            sessions.reset()
+            Clock(bridge).pause()
+            bridge.console(f"tag {tag}")
+        label = ("baseline" if baseline else "strategy") + (f":{tag}" if tag else "")
+        s = sessions.play(months, label=label, act=not baseline)
+        s.pop("history", None)
+        return s
 
 
 @server.tool(description="按策略走一个月的决策并执行（不推进时间），返回做了什么、为什么。")
 def step() -> dict[str, Any]:
-    return runner.step(bridge, runner.Memory())
+    return sessions.step()
 
 
 @server.tool(description="策略本月会怎么做、为什么（不执行）。")
 def advise() -> dict[str, Any]:
-    snap, plan = runner.advise(bridge)
-    return {"date": str(snap.date), "country": snap.name, "plan": plan.summary(12)}
+    snap, plan = sessions.advise()
+    return {"date": str(snap.date), "country": snap.name, "plan": plan.summary(),
+            "execution_plan": plan.to_dict(), "construction": plan.construction(),
+            "derived_targets": {"bureaucracy_target": plan.facts.bureaucracy_target} if plan.facts else {},
+            "scope": "与 step 共用完整计划。事件后重算，执行前复核状态变化。"}
+
+
+@server.tool(description=(
+    "清除自动控制会话（不改游戏）。用于已知读档、换战役或人工核验未完成操作后的恢复。"
+    "会清除冷却和同日去重；结果未知时应先检查游戏实际状态。"
+))
+def reset_session() -> dict[str, Any]:
+    return sessions.reset()
 
 
 @server.tool(description=(
@@ -346,47 +369,100 @@ def get_state(states_limit: int = 8, buildings: bool = True) -> dict[str, Any]:
             "prices": snap.prices, "states": states_out}
 
 
-@server.tool(description=(
-    "手动下发一个玩家动作（与点界面按钮等价，执行前后各读一次确认）。kind 取："
-    "set_tax(level: VeryLow/Low/Medium/High/VeryHigh)、research(tech)、enact_law(law)、"
-    "build(state: 州 id, building)、set_pm(state, building, pm)、"
-    "reform_government(government: 改组后全部在朝利益集团的名字，逗号分隔，如「士大夫,军队,乡村民众」)；"
-    "以及参数放在 params 里的：" + "；".join(f"{k}({v})" for k, v in ACT_PARAMS.items()) + "。"
-    "command 可执行 docs/actions.md 清单里的任意命令：cmd 是命令表达式，probe 是执行前后各读一次的表达式，"
-    "path 是上下文路径 [[列表, 下标], ...]，target 给定时要求读到它。"
-))
+@server.tool(description="单个玩家动作。常用参数可直接传入或放在 params。通过 action_schema 查询扩展动作。")
+@sessions.mutation
 def act(kind: str, level: str = "", tech: str = "", law: str = "", state: int = 0, building: str = "",
         pm: str = "", government: str = "", params: dict[str, Any] | None = None) -> dict[str, Any]:
-    a = Coverage(bridge)
+    return manual(kind, params, level=level, tech=tech, law=law, state=state, building=building,
+                  pm=pm, government=government)
+
+
+CORE = {"set_tax": ("level",), "research": ("tech",), "enact_law": ("law",),
+        "build": ("state", "building"), "set_pm": ("state", "building", "pm"),
+        "reform_government": ("government",)}
+
+
+@server.tool(description="列出可用动作，或查询某一动作的参数。")
+def action_schema(kind: str = "") -> dict[str, Any]:
+    if not kind:
+        return {"kinds": sorted(set(CORE) | set(ACT_PARAMS))}
+    if kind in CORE:
+        return {"kind": kind, "required": list(CORE[kind])}
     if kind in ACT_PARAMS:
-        try:
-            r = getattr(a, kind)(**(params or {}))
-        except (TypeError, ValueError) as e:
-            return {"ok": False, "error": f"{kind} 参数不对：{e}", "params": ACT_PARAMS[kind]}
-    elif kind == "set_tax":
-        r = a.set_tax(level)
-    elif kind == "research":
-        r = a.research(tech)
-    elif kind == "reform_government":
-        igs = {ig.name: ig.index for ig in observe.interest_groups(bridge)}
-        names = [n.strip() for n in government.replace("，", ",").split(",") if n.strip()]
-        unknown = [n for n in names if n not in igs]
-        if unknown or not names:
-            return {"ok": False, "error": f"不认识的利益集团 {unknown}", "interest_groups": list(igs)}
-        r = a.reform_government([igs[n] for n in names])
-    else:
-        snap = observe.snapshot(bridge)
-        if kind == "enact_law":
-            r = a.enact_law(law, snap)
-        elif kind == "build":
-            r = a.build(state, building, snap)
-        elif kind == "set_pm":
-            r = a.set_pm(state, building, pm, snap)
+        method = getattr(Coverage(bridge), kind)
+        return {"kind": kind, "description": ACT_PARAMS[kind],
+                "parameters": {k: {"type": str(v.annotation), "required": v.default is inspect.Parameter.empty}
+                               for k, v in inspect.signature(method).parameters.items()}}
+    return ActionResult(False, kind, "未知动作", status="blocked").to_dict()
+
+
+def manual(kind, params=None, **direct):
+    a = Coverage(bridge)
+    args = dict(params or {})
+    try:
+        if kind in ACT_PARAMS:
+            method = getattr(a, kind)
+            bound = inspect.signature(method).bind(**args)
+            hints = get_type_hints(method)
+            for k, value in bound.arguments.items():
+                if k in hints:
+                    args[k] = TypeAdapter(hints[k]).validate_python(value, strict=True)
+            result = method(**args)
+        elif kind in CORE:
+            names = CORE[kind]
+            if args.keys() - set(names):
+                raise ValueError("存在未知参数")
+            for k in names:
+                value = args.setdefault(k, direct.get(k))
+                if k == "state":
+                    if type(value) is not int or value <= 0:
+                        raise ValueError("需要有效州 ID")
+                elif not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"缺少 {k}")
+            if kind == "reform_government":
+                igs = {ig.name: ig.index for ig in observe.interest_groups(bridge)}
+                members = [s.strip() for s in args["government"].replace("，", ",").split(",")]
+                if len(set(members)) != len(members) or any(n not in igs for n in members):
+                    raise ValueError("集团名称重复或不存在")
+                result = a.reform_government([igs[n] for n in members])
+            else:
+                from agent.executor import dispatch
+                from agent.strategy.config import Decision
+                snap = observe.snapshot(bridge) if kind in ("enact_law", "build", "set_pm") else None
+                result = dispatch(a, Decision(kind, args), snap)
         else:
-            return {"ok": False, "error": f"不认识的动作 {kind}"}
-    if not isinstance(r, ActionResult):
-        return {"ok": True, "result": r}
-    return {"ok": r.ok, "action": r.action, "detail": r.detail, "before": r.before, "after": r.after}
+            raise ValueError("未知动作")
+    except (ValueError, TypeError) as exc:
+        result = ActionResult(False, kind, str(exc), status="blocked")
+    except (BridgeError, GameError) as exc:
+        result = ActionResult(False, kind, str(exc), status="unknown")
+    if not isinstance(result, ActionResult):
+        result = ActionResult(True, kind, "查询结果", after=result, status="noop")
+    return result.to_dict()
+
+
+@server.tool(description="调整税级。")
+@sessions.mutation
+def set_tax(level: Literal["VeryLow", "Low", "Medium", "High", "VeryHigh"]) -> dict[str, Any]:
+    return manual("set_tax", level=level)
+
+
+@server.tool(description="在指定州排入一级建筑。")
+@sessions.mutation
+def build(state: int, building: str) -> dict[str, Any]:
+    return manual("build", state=state, building=building)
+
+
+@server.tool(description="开始推行一条法律。")
+@sessions.mutation
+def enact_law(law: str) -> dict[str, Any]:
+    return manual("enact_law", law=law)
+
+
+@server.tool(description="开始一项研究。")
+@sessions.mutation
+def research(tech: str) -> dict[str, Any]:
+    return manual("research", tech=tech)
 
 
 @server.tool(description="进行中的日志条目与其按钮、可见的决议；用 act(kind=press_button / take_decision) 执行。")
@@ -452,9 +528,12 @@ def query(text: str) -> dict[str, Any]:
 
 @server.tool(description="启动游戏（不经启动器，-debug_mode）并注入桥接层；save 为空时继续最近的存档。restart=true 先关掉正在运行的游戏。")
 def launch_game(save: str = "", restart: bool = False) -> dict[str, Any]:
-    out = launch(save=save, restart=restart, autosave="yearly")
-    wait_in_game(bridge)
-    return {"ok": True, "output": out.strip()[-400:]}
+    with sessions.write():
+        if restart or not running():
+            sessions.reset()
+        out = launch(save=save, restart=restart, autosave="yearly")
+        wait_in_game(bridge)
+        return {"ok": True, "output": out.strip()[-400:]}
 
 
 @server.tool(description="桥接层是否在线，以及定位到的游戏函数。")

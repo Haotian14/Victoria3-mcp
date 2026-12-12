@@ -32,7 +32,7 @@ def _affordable(snap: Snapshot, spec: dict) -> bool:
     return bool(expenses and money > expenses * weeks and balance > -income * ratio)
 
 
-def candidates(snap: Snapshot) -> list[Decision]:
+def candidates(snap: Snapshot, *, facts=None) -> list[Decision]:
     spec = profile(snap).get("consumption_tax") or cfg().get("consumption_tax") or {}
     if not spec or snap.taxed_goods is None:
         return []
@@ -42,6 +42,8 @@ def candidates(snap: Snapshot) -> list[Decision]:
     sol = snap.country.get("sol") or 0.0
     target = int(spec.get("max_goods", 6))
     low_sol = sol > 0 and sol < float(spec.get("repeal_below_sol", 0.0))
+    if facts and (facts.distress or facts.treasury.balance > .1 * (snap.country.get("income") or 0)):
+        low_sol = True
     if low_sol:
         target = min(target, int(spec.get("keep_when_low_sol", 1)))
 
@@ -59,11 +61,11 @@ def candidates(snap: Snapshot) -> list[Decision]:
     if low_sol or active >= target:
         return []
     leg = snap.country.get("legitimacy") or 0.0
-    waste = snap.country.get("tax_waste") or 0.0
+    waste = facts.tax_waste if facts else snap.country.get("tax_waste")
     authority = snap.country.get("authority")
     if leg < float(spec.get("min_legitimacy", 45)) or sol < float(spec.get("min_sol", 6.0)):
         return []
-    if waste > float(spec.get("max_tax_waste", 0.12)) or authority is None:
+    if waste is None or waste > float(spec.get("max_tax_waste", 0.12)) or authority is None:
         return []
     cost = float(spec.get("cost_per_good", 100))
     buffer = float(spec.get("min_authority_buffer", 100))

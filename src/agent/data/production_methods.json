@@ -1,5 +1,5 @@
 {
- "game_version": "1.13.11",
+ "game_version": "1.15.1",
  "production_methods": {
   "automatic_irrigation_building_banana_plantation": {
    "disallowing_laws": [],
@@ -862,7 +862,9 @@
     "en": "Anchorage",
     "zh": "锚地"
    },
-   "outputs": {},
+   "outputs": {
+    "services": 0.5
+   },
    "techs": [],
    "unlocking_laws": []
   },
@@ -892,11 +894,12 @@
     "machinists": 150
    },
    "inputs": {
+    "copper": 5,
     "electricity": 40,
     "explosives": 20,
     "glass": 40,
     "steel": 50,
-    "tools": 40
+    "tools": 35
    },
    "name": {
     "en": "Arc-Welded Buildings",
@@ -941,9 +944,10 @@
     "shopkeepers": 1000
    },
    "inputs": {
+    "copper": 1,
     "electricity": 1,
     "glass": 2,
-    "steel": 2
+    "steel": 1
    },
    "name": {
     "en": "Arcades",
@@ -985,8 +989,10 @@
     "laborers": -2500
    },
    "inputs": {
+    "copper": 1,
     "electricity": 5,
-    "oil": 10
+    "oil": 5,
+    "tools": 4
    },
    "name": {
     "en": "Assembly Lines",
@@ -1004,9 +1010,10 @@
     "laborers": -1500
    },
    "inputs": {
+    "copper": 1,
     "electricity": 5,
     "oil": 5,
-    "tools": 5
+    "tools": 4
    },
    "name": {
     "en": "Assembly Lines",
@@ -1026,9 +1033,10 @@
     "laborers": -3000
    },
    "inputs": {
+    "copper": 1,
     "electricity": 5,
     "oil": 5,
-    "tools": 5
+    "tools": 4
    },
    "name": {
     "en": "Assembly Lines",
@@ -1047,9 +1055,10 @@
     "machinists": -500
    },
    "inputs": {
+    "copper": 1,
     "electricity": 5,
     "oil": 5,
-    "tools": 5
+    "tools": 4
    },
    "name": {
     "en": "Assembly Lines",
@@ -1067,8 +1076,10 @@
     "laborers": -2500
    },
    "inputs": {
+    "copper": 1,
     "electricity": 5,
-    "oil": 10
+    "oil": 5,
+    "tools": 4
    },
    "name": {
     "en": "Assembly Lines",
@@ -1088,8 +1099,9 @@
     "laborers": -3000
    },
    "inputs": {
+    "copper": 1,
     "electricity": 5,
-    "oil": 10
+    "oil": 9
    },
    "name": {
     "en": "Assembly Lines",
@@ -1118,6 +1130,30 @@
    },
    "outputs": {
     "coal": 40
+   },
+   "techs": [
+    "atmospheric_engine"
+   ],
+   "unlocking_laws": []
+  },
+  "pm_atmospheric_engine_pump_building_copper_mine": {
+   "disallowing_laws": [],
+   "employment": {
+    "engineers": 250,
+    "laborers": 3750,
+    "machinists": 500,
+    "shopkeepers": 500
+   },
+   "inputs": {
+    "coal": 10,
+    "tools": 10
+   },
+   "name": {
+    "en": "Atmospheric Engine Pump",
+    "zh": "大气蒸汽机泵"
+   },
+   "outputs": {
+    "copper": 40
    },
    "techs": [
     "atmospheric_engine"
@@ -1228,7 +1264,9 @@
     "laborers": -2500
    },
    "inputs": {
-    "tools": 10
+    "copper": 1,
+    "electricity": 5,
+    "tools": 2
    },
    "name": {
     "en": "Automated Bakery",
@@ -1270,8 +1308,9 @@
     "laborers": -2500
    },
    "inputs": {
+    "copper": 2,
     "electricity": 10,
-    "tools": 5
+    "tools": 3
    },
    "name": {
     "en": "Automatic Power Looms",
@@ -1659,6 +1698,53 @@
    ],
    "unlocking_laws": []
   },
+  "pm_bronze_cannons": {
+   "disallowing_laws": [],
+   "employment": {
+    "laborers": 3500,
+    "machinists": 1000,
+    "shopkeepers": 500
+   },
+   "inputs": {
+    "copper": 10,
+    "hardwood": 15
+   },
+   "name": {
+    "en": "Bronze Cannons",
+    "zh": "青铜火炮"
+   },
+   "outputs": {
+    "artillery": 25
+   },
+   "techs": [
+    "artillery"
+   ],
+   "unlocking_laws": []
+  },
+  "pm_bronze_smoothbores": {
+   "disallowing_laws": [],
+   "employment": {
+    "engineers": 250,
+    "laborers": 3250,
+    "machinists": 1000,
+    "shopkeepers": 500
+   },
+   "inputs": {
+    "copper": 20,
+    "hardwood": 20
+   },
+   "name": {
+    "en": "Bronze Smoothbores",
+    "zh": "青铜滑膛炮"
+   },
+   "outputs": {
+    "artillery": 45
+   },
+   "techs": [
+    "shell_gun"
+   ],
+   "unlocking_laws": []
+  },
   "pm_butchering_tools": {
    "disallowing_laws": [],
    "employment": {
@@ -1871,7 +1957,8 @@
     "machinists": 500
    },
    "inputs": {
-    "coal": 20,
+    "coal": 15,
+    "copper": 4,
     "engines": 6
    },
    "name": {
@@ -1908,6 +1995,39 @@
     "combustion_engine"
    ],
    "unlocking_laws": []
+  },
+  "pm_communal_administration": {
+   "disallowing_laws": [],
+   "employment": {
+    "clerks": 1000
+   },
+   "inputs": {},
+   "name": {
+    "en": "Communal Administration",
+    "zh": "集体参政"
+   },
+   "outputs": {},
+   "techs": [],
+   "unlocking_laws": [
+    "law_communal_administration"
+   ]
+  },
+  "pm_communal_representatives": {
+   "disallowing_laws": [],
+   "employment": {
+    "bureaucrats": 250,
+    "clerks": 500
+   },
+   "inputs": {},
+   "name": {
+    "en": "Communal Representatives",
+    "zh": "集体代议"
+   },
+   "outputs": {},
+   "techs": [],
+   "unlocking_laws": [
+    "law_communal_administration"
+   ]
   },
   "pm_company_headquarter_government_run": {
    "disallowing_laws": [],
@@ -2243,6 +2363,30 @@
    ],
    "unlocking_laws": []
   },
+  "pm_condensing_engine_pump_building_copper_mine": {
+   "disallowing_laws": [],
+   "employment": {
+    "engineers": 500,
+    "laborers": 3000,
+    "machinists": 1000,
+    "shopkeepers": 500
+   },
+   "inputs": {
+    "coal": 15,
+    "tools": 15
+   },
+   "name": {
+    "en": "Condensing Engine Pump",
+    "zh": "冷凝蒸汽机泵"
+   },
+   "outputs": {
+    "copper": 60
+   },
+   "techs": [
+    "watertube_boiler"
+   ],
+   "unlocking_laws": []
+  },
   "pm_condensing_engine_pump_building_gold_mine": {
    "disallowing_laws": [],
    "employment": {
@@ -2353,6 +2497,44 @@
    "techs": [],
    "unlocking_laws": [
     "law_manorialism"
+   ]
+  },
+  "pm_cossack_host": {
+   "disallowing_laws": [],
+   "employment": {
+    "farmers": 500,
+    "laborers": 4500
+   },
+   "inputs": {},
+   "name": {
+    "en": "Cossack Host",
+    "zh": "哥萨克军团"
+   },
+   "outputs": {
+    "clothes": 0.25,
+    "fabric": 3,
+    "furniture": 0.25,
+    "grain": 5,
+    "liquor": 0.25,
+    "meat": 4,
+    "services": 0.25,
+    "wood": 0.5
+   },
+   "techs": [],
+   "unlocking_laws": []
+  },
+  "pm_cossack_recruitment": {
+   "disallowing_laws": [],
+   "employment": {},
+   "inputs": {},
+   "name": {
+    "en": "Cossack Recruitment",
+    "zh": "哥萨克招募"
+   },
+   "outputs": {},
+   "techs": [],
+   "unlocking_laws": [
+    "law_internal_colonization"
    ]
   },
   "pm_covered_markets": {
@@ -2856,6 +3038,30 @@
    ],
    "unlocking_laws": []
   },
+  "pm_diesel_pump_building_copper_mine": {
+   "disallowing_laws": [],
+   "employment": {
+    "engineers": 750,
+    "laborers": 2250,
+    "machinists": 1500,
+    "shopkeepers": 500
+   },
+   "inputs": {
+    "oil": 5,
+    "tools": 15
+   },
+   "name": {
+    "en": "Diesel Pump",
+    "zh": "柴油泵"
+   },
+   "outputs": {
+    "copper": 70
+   },
+   "techs": [
+    "compression_ignition"
+   ],
+   "unlocking_laws": []
+  },
   "pm_diesel_pump_building_gold_mine": {
    "disallowing_laws": [],
    "employment": {
@@ -3113,6 +3319,26 @@
    ],
    "unlocking_laws": []
   },
+  "pm_dynamite_building_copper_mine": {
+   "disallowing_laws": [],
+   "employment": {
+    "engineers": 250
+   },
+   "inputs": {
+    "explosives": 10
+   },
+   "name": {
+    "en": "Dynamite",
+    "zh": "黄色炸药"
+   },
+   "outputs": {
+    "copper": 20
+   },
+   "techs": [
+    "dynamite"
+   ],
+   "unlocking_laws": []
+  },
   "pm_dynamite_building_gold_mine": {
    "disallowing_laws": [],
    "employment": {
@@ -3202,8 +3428,8 @@
    },
    "inputs": {
     "coal": 5,
-    "engines": 4,
-    "wood": 5
+    "copper": 2,
+    "engines": 4
    },
    "name": {
     "en": "Early Power Plant",
@@ -3293,7 +3519,8 @@
     "shopkeepers": 500
    },
    "inputs": {
-    "electricity": 30,
+    "copper": 10,
+    "electricity": 20,
     "steel": 40
    },
    "name": {
@@ -3360,10 +3587,11 @@
     "shopkeepers": 500
    },
    "inputs": {
+    "copper": 2,
     "dye": 20,
     "electricity": 10,
     "fabric": 60,
-    "tools": 10
+    "tools": 8
    },
    "name": {
     "en": "Electric Sewing Machines",
@@ -3455,8 +3683,9 @@
     "shopkeepers": 500
    },
    "inputs": {
+    "copper": 10,
     "explosives": 40,
-    "lead": 30
+    "lead": 20
    },
    "name": {
     "en": "Explosive Shells",
@@ -3640,7 +3869,8 @@
     "laborers": -3000
    },
    "inputs": {
-    "electricity": 7,
+    "copper": 1,
+    "electricity": 6,
     "transportation": 7
    },
    "name": {
@@ -3659,7 +3889,8 @@
     "laborers": -3000
    },
    "inputs": {
-    "electricity": 7,
+    "copper": 1,
+    "electricity": 6,
     "transportation": 7
    },
    "name": {
@@ -4609,6 +4840,23 @@
    ],
    "unlocking_laws": []
   },
+  "pm_military_bureaucrats": {
+   "disallowing_laws": [],
+   "employment": {
+    "bureaucrats": 250,
+    "officers": 250
+   },
+   "inputs": {},
+   "name": {
+    "en": "Military Bureaucrats",
+    "zh": "军事官僚"
+   },
+   "outputs": {},
+   "techs": [],
+   "unlocking_laws": [
+    "law_military_bureaucrats"
+   ]
+  },
   "pm_military_shipbuilding_steam": {
    "disallowing_laws": [],
    "employment": {
@@ -4937,6 +5185,26 @@
    ],
    "unlocking_laws": []
   },
+  "pm_nitroglycerin_building_copper_mine": {
+   "disallowing_laws": [],
+   "employment": {
+    "engineers": 250
+   },
+   "inputs": {
+    "explosives": 5
+   },
+   "name": {
+    "en": "Nitroglycerin",
+    "zh": "硝化甘油"
+   },
+   "outputs": {
+    "copper": 12
+   },
+   "techs": [
+    "nitroglycerin"
+   ],
+   "unlocking_laws": []
+  },
   "pm_nitroglycerin_building_gold_mine": {
    "disallowing_laws": [],
    "employment": {
@@ -5060,6 +5328,18 @@
    "name": {
     "en": "Prioritize Small Arms Production",
     "zh": "优先轻武器生产"
+   },
+   "outputs": {},
+   "techs": [],
+   "unlocking_laws": []
+  },
+  "pm_no_cossack_recruitment": {
+   "disallowing_laws": [],
+   "employment": {},
+   "inputs": {},
+   "name": {
+    "en": "No $pm_cossack_recruitment$",
+    "zh": "无$pm_cossack_recruitment$"
    },
    "outputs": {},
    "techs": [],
@@ -5298,8 +5578,9 @@
     "machinists": 600
    },
    "inputs": {
+    "copper": 5,
     "engines": 10,
-    "oil": 25
+    "oil": 20
    },
    "name": {
     "en": "Oil-Fired Plant",
@@ -5362,7 +5643,8 @@
     "shopkeepers": 200
    },
    "inputs": {
-    "glass": 10,
+    "copper": 3,
+    "glass": 7,
     "sugar": 25
    },
    "name": {
@@ -5406,8 +5688,9 @@
     "shopkeepers": 500
    },
    "inputs": {
+    "copper": 5,
     "explosives": 20,
-    "lead": 20
+    "lead": 15
    },
    "name": {
     "en": "Percussion Caps",
@@ -5472,6 +5755,25 @@
    },
    "outputs": {
     "coal": 25
+   },
+   "techs": [],
+   "unlocking_laws": []
+  },
+  "pm_picks_and_shovels_building_copper_mine": {
+   "disallowing_laws": [],
+   "employment": {
+    "laborers": 4500,
+    "shopkeepers": 500
+   },
+   "inputs": {
+    "tools": 5
+   },
+   "name": {
+    "en": "Picks and Shovels",
+    "zh": "镐和铲"
+   },
+   "outputs": {
+    "copper": 20
    },
    "techs": [],
    "unlocking_laws": []
@@ -5582,6 +5884,8 @@
     "shopkeepers": 100
    },
    "inputs": {
+    "copper": 1,
+    "glass": 4,
     "sugar": 25
    },
    "name": {
@@ -5589,7 +5893,7 @@
     "zh": "罐式蒸馏器"
    },
    "outputs": {
-    "groceries": -30,
+    "groceries": -25,
     "liquor": 60
    },
    "techs": [
@@ -5746,7 +6050,9 @@
   "pm_professional_bureaucrats": {
    "disallowing_laws": [
     "law_hereditary_bureaucrats",
-    "law_crownland_diets"
+    "law_military_bureaucrats",
+    "law_crownland_diets",
+    "law_communal_administration"
    ],
    "employment": {
     "bureaucrats": 500
@@ -5969,7 +6275,8 @@
     "laborers": -2000
    },
    "inputs": {
-    "electricity": 5,
+    "copper": 1,
+    "electricity": 4,
     "transportation": 5
    },
    "name": {
@@ -6007,7 +6314,8 @@
     "laborers": -2000
    },
    "inputs": {
-    "electricity": 5,
+    "copper": 1,
+    "electricity": 4,
     "transportation": 5
    },
    "name": {
@@ -6026,7 +6334,8 @@
     "laborers": -1000
    },
    "inputs": {
-    "electricity": 5
+    "copper": 1,
+    "electricity": 4
    },
    "name": {
     "en": "Refrigerated Storage",
@@ -6062,7 +6371,8 @@
     "laborers": -1000
    },
    "inputs": {
-    "electricity": 5
+    "copper": 1,
+    "electricity": 4
    },
    "name": {
     "en": "Refrigerated Storage",
@@ -6177,7 +6487,8 @@
     "laborers": -2000
    },
    "inputs": {
-    "coal": 15
+    "coal": 10,
+    "tools": 4
    },
    "name": {
     "en": "Rotary Valve Engine",
@@ -6236,7 +6547,8 @@
     "laborers": -2000
    },
    "inputs": {
-    "coal": 15
+    "coal": 10,
+    "tools": 4
    },
    "name": {
     "en": "Rotary Valve Engine",
@@ -6417,7 +6729,8 @@
   },
   "pm_secular_bureaucrats": {
    "disallowing_laws": [
-    "law_state_religion"
+    "law_state_religion",
+    "law_communal_administration"
    ],
    "employment": {
     "bureaucrats": 500
@@ -7310,10 +7623,10 @@
     "shopkeepers": 500
    },
    "inputs": {
+    "copper": 15,
     "iron": 20,
-    "lead": 20,
     "rubber": 20,
-    "tools": 10
+    "tools": 15
    },
    "name": {
     "en": "Telephone Production",

@@ -1,5 +1,5 @@
 {
- "game_version": "1.13.11",
+ "game_version": "1.15.1",
  "production_method_groups": {
   "pmg_additional_ownership_building_manor_house": {
    "name": {
@@ -179,9 +179,9 @@
     "zh": "工作条件"
    },
    "pms": [
-    "default_labour",
     "slave_exploitation_banana",
-    "worker_exploitation_banana"
+    "worker_exploitation_banana",
+    "default_labour"
    ]
   },
   "pmg_base_building_angkor_wat": {
@@ -249,6 +249,15 @@
     "pm_iron_frame_buildings",
     "pm_steel_frame_buildings",
     "pm_arc_welded_buildings"
+   ]
+  },
+  "pmg_base_building_cossack_host": {
+   "name": {
+    "en": "Cossack Host",
+    "zh": "哥萨克军团"
+   },
+   "pms": [
+    "pm_cossack_host"
    ]
   },
   "pmg_base_building_cotton_plantation": {
@@ -1023,9 +1032,9 @@
     "zh": "工作条件"
    },
    "pms": [
-    "default_labour",
     "slave_exploitation_coffee",
-    "worker_exploitation_coffee"
+    "worker_exploitation_coffee",
+    "default_labour"
    ]
   },
   "pmg_cotton_exploitation": {
@@ -1034,9 +1043,9 @@
     "zh": "工作条件"
    },
    "pms": [
-    "default_labour",
     "slave_exploitation_cotton",
-    "worker_exploitation_cotton"
+    "worker_exploitation_cotton",
+    "default_labour"
    ]
   },
   "pmg_distillery": {
@@ -1075,9 +1084,9 @@
     "zh": "工作条件"
    },
    "pms": [
-    "default_labour",
     "slave_exploitation_dye",
-    "worker_exploitation_dye"
+    "worker_exploitation_dye",
+    "default_labour"
    ]
   },
   "pmg_equipment": {
@@ -1123,6 +1132,17 @@
     "pm_no_explosives",
     "pm_nitroglycerin_building_coal_mine",
     "pm_dynamite_building_coal_mine"
+   ]
+  },
+  "pmg_explosives_building_copper_mine": {
+   "name": {
+    "en": "Explosives",
+    "zh": "炸药"
+   },
+   "pms": [
+    "pm_no_explosives",
+    "pm_nitroglycerin_building_copper_mine",
+    "pm_dynamite_building_copper_mine"
    ]
   },
   "pmg_explosives_building_gold_mine": {
@@ -1210,7 +1230,9 @@
    },
    "pms": [
     "pm_cannons",
+    "pm_bronze_cannons",
     "pm_smoothbores",
+    "pm_bronze_smoothbores",
     "pm_breech_loaders",
     "pm_recoiled_barrels"
    ]
@@ -1232,7 +1254,9 @@
    },
    "pms": [
     "pm_hereditary_bureaucrats",
-    "pm_professional_bureaucrats"
+    "pm_professional_bureaucrats",
+    "pm_military_bureaucrats",
+    "pm_communal_representatives"
    ]
   },
   "pmg_government_administration_religious_administration": {
@@ -1242,7 +1266,8 @@
    },
    "pms": [
     "pm_religious_bureaucrats",
-    "pm_secular_bureaucrats"
+    "pm_secular_bureaucrats",
+    "pm_communal_administration"
    ]
   },
   "pmg_hardwood": {
@@ -1435,6 +1460,18 @@
     "pm_atmospheric_engine_pump_building_coal_mine",
     "pm_condensing_engine_pump_building_coal_mine",
     "pm_diesel_pump_building_coal_mine"
+   ]
+  },
+  "pmg_mining_equipment_building_copper_mine": {
+   "name": {
+    "en": "Mining Equipment",
+    "zh": "采矿设备"
+   },
+   "pms": [
+    "pm_picks_and_shovels_building_copper_mine",
+    "pm_atmospheric_engine_pump_building_copper_mine",
+    "pm_condensing_engine_pump_building_copper_mine",
+    "pm_diesel_pump_building_copper_mine"
    ]
   },
   "pmg_mining_equipment_building_gold_mine": {
@@ -1656,9 +1693,9 @@
     "zh": "工作条件"
    },
    "pms": [
-    "default_labour",
     "slave_exploitation_rubber",
-    "worker_exploitation_rubber"
+    "worker_exploitation_rubber",
+    "default_labour"
    ]
   },
   "pmg_secondary_building_maize_farm": {
@@ -1790,6 +1827,16 @@
     "pm_intensive_grazing_ranch"
    ]
   },
+  "pmg_special_building_cossack_host": {
+   "name": {
+    "en": "Cossack Recruitment",
+    "zh": "哥萨克招募"
+   },
+   "pms": [
+    "pm_cossack_recruitment",
+    "pm_no_cossack_recruitment"
+   ]
+  },
   "pmg_steam_automation_building_coal_mine": {
    "name": {
     "en": "Steam Automation",
@@ -1798,6 +1845,16 @@
    "pms": [
     "pm_no_steam_automation",
     "pm_steam_donkey_building_coal_mine"
+   ]
+  },
+  "pmg_steam_automation_building_copper_mine": {
+   "name": {
+    "en": "Steam Automation",
+    "zh": "蒸汽自动化"
+   },
+   "pms": [
+    "pm_no_steam_automation",
+    "pm_steam_donkey_mine"
    ]
   },
   "pmg_steam_automation_building_gold_mine": {
@@ -1898,9 +1955,9 @@
     "zh": "工作条件"
    },
    "pms": [
-    "default_labour",
     "slave_exploitation_tea",
-    "worker_exploitation_tea"
+    "worker_exploitation_tea",
+    "default_labour"
    ]
   },
   "pmg_telephones_category": {
@@ -1952,6 +2009,16 @@
    "pms": [
     "pm_road_carts",
     "pm_steam_rail_transport"
+   ]
+  },
+  "pmg_train_automation_building_copper_mine": {
+   "name": {
+    "en": "Train Automation",
+    "zh": "列车自动化"
+   },
+   "pms": [
+    "pm_road_carts",
+    "pm_rail_transport_mine"
    ]
   },
   "pmg_train_automation_building_cotton_plantation": {

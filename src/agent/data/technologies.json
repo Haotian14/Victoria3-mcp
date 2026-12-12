@@ -1,5 +1,5 @@
 {
- "game_version": "1.13.11",
+ "game_version": "1.15.1",
  "technologies": {
   "academia": {
    "can_research": true,
@@ -486,7 +486,7 @@
    },
    "requires": [
     "labor_movement",
-    "nationalism"
+    "pan-nationalism"
    ]
   },
   "cotton_gin": {

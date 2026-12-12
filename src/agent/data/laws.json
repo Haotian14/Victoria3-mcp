@@ -1,5 +1,5 @@
 {
- "game_version": "1.13.11",
+ "game_version": "1.15.1",
  "laws": {
   "law_affirmative_action": {
    "disallowing_laws": [],
@@ -79,6 +79,16 @@
     "zh": "幕府"
    },
    "progressiveness": -100,
+   "techs": []
+  },
+  "law_caesaropapism": {
+   "disallowing_laws": [],
+   "group": "lawgroup_church_and_state",
+   "name": {
+    "en": "Caesaropapism",
+    "zh": "普世政教合一"
+   },
+   "progressiveness": -50,
    "techs": []
   },
   "law_canton_system": {
@@ -229,7 +239,7 @@
     "en": "Colonial Slavery",
     "zh": "殖民地奴隶制"
    },
-   "progressiveness": 50,
+   "progressiveness": -25,
    "techs": []
   },
   "law_combination_acts": {
@@ -270,6 +280,18 @@
    "progressiveness": 50,
    "techs": [
     "mutual_funds"
+   ]
+  },
+  "law_communal_administration": {
+   "disallowing_laws": [],
+   "group": "lawgroup_bureaucracy",
+   "name": {
+    "en": "Communal Administration",
+    "zh": "集体参政"
+   },
+   "progressiveness": 100,
+   "techs": [
+    "socialism"
    ]
   },
   "law_compulsory_primary_school": {
@@ -329,7 +351,7 @@
     "en": "Corporatized Unions",
     "zh": "法团化工会"
    },
-   "progressiveness": 0,
+   "progressiveness": 25,
    "techs": [
     "corporatism"
    ]
@@ -341,7 +363,7 @@
     "en": "Council Republic",
     "zh": "委员会共和制"
    },
-   "progressiveness": 200,
+   "progressiveness": 150,
    "techs": [
     "socialism"
    ]
@@ -378,7 +400,7 @@
     "en": "Debt Slavery",
     "zh": "债务奴隶制"
    },
-   "progressiveness": -50,
+   "progressiveness": -100,
    "techs": []
   },
   "law_dedicated_police": {
@@ -454,14 +476,9 @@
   },
   "law_extraction_economy": {
    "disallowing_laws": [
-    [
-     "law_anarchy",
-     "law_factory_councils"
-    ],
-    [
-     "law_anarchy",
-     "law_women_in_the_fields"
-    ]
+    "law_anarchy",
+    "law_factory_councils",
+    "law_women_in_the_fields"
    ],
    "group": "lawgroup_economic_system",
    "name": {
@@ -473,6 +490,18 @@
     "colonization"
    ]
   },
+  "law_extraordinary_commission": {
+   "disallowing_laws": [],
+   "group": "lawgroup_internal_security",
+   "name": {
+    "en": "Extraordinary Commission",
+    "zh": "非常委员会"
+   },
+   "progressiveness": 50,
+   "techs": [
+    "political_agitation"
+   ]
+  },
   "law_factory_councils": {
    "disallowing_laws": [],
    "group": "lawgroup_labour_associations",
@@ -480,7 +509,7 @@
     "en": "Factory Councils",
     "zh": "工厂委员会"
    },
-   "progressiveness": 100,
+   "progressiveness": 75,
    "techs": [
     "socialism"
    ]
@@ -640,6 +669,18 @@
    "progressiveness": -50,
    "techs": []
   },
+  "law_internal_colonization": {
+   "disallowing_laws": [],
+   "group": "lawgroup_colonization",
+   "name": {
+    "en": "Internal Colonization",
+    "zh": "内向殖民"
+   },
+   "progressiveness": 25,
+   "techs": [
+    "colonization"
+   ]
+  },
   "law_interventionism": {
    "disallowing_laws": [
     "law_serfdom",
@@ -679,6 +720,18 @@
    "progressiveness": -50,
    "techs": [
     "jeune_ecole"
+   ]
+  },
+  "law_labour_suffrage": {
+   "disallowing_laws": [],
+   "group": "lawgroup_distribution_of_power",
+   "name": {
+    "en": "Labor Suffrage",
+    "zh": "劳工普选"
+   },
+   "progressiveness": 100,
+   "techs": [
+    "socialism"
    ]
   },
   "law_laissez_faire": {
@@ -754,7 +807,7 @@
     "en": "Legacy Slavery",
     "zh": "遗留奴隶制"
    },
-   "progressiveness": 0,
+   "progressiveness": -50,
    "techs": []
   },
   "law_local_police": {
@@ -839,6 +892,16 @@
    "techs": [
     "mass_surveillance"
    ]
+  },
+  "law_military_bureaucrats": {
+   "disallowing_laws": [],
+   "group": "lawgroup_bureaucracy",
+   "name": {
+    "en": "Military Bureaucrats",
+    "zh": "军事官僚"
+   },
+   "progressiveness": -25,
+   "techs": []
   },
   "law_millet_system": {
    "disallowing_laws": [],
@@ -1014,6 +1077,28 @@
    },
    "progressiveness": 0,
    "techs": []
+  },
+  "law_official_nationality": {
+   "disallowing_laws": [],
+   "group": "lawgroup_citizenship",
+   "name": {
+    "en": "Official Nationality",
+    "zh": "官方民族性"
+   },
+   "progressiveness": -25,
+   "techs": []
+  },
+  "law_okhrana": {
+   "disallowing_laws": [],
+   "group": "lawgroup_internal_security",
+   "name": {
+    "en": "Okhrana",
+    "zh": "暗探局"
+   },
+   "progressiveness": -25,
+   "techs": [
+    "central_archives"
+   ]
   },
   "law_old_age_pension": {
    "disallowing_laws": [],
@@ -1309,6 +1394,18 @@
     "labor_movement"
    ]
   },
+  "law_revolutionary_guard": {
+   "disallowing_laws": [],
+   "group": "lawgroup_army_model",
+   "name": {
+    "en": "Revolutionary Guard",
+    "zh": "革命卫队"
+   },
+   "progressiveness": 100,
+   "techs": [
+    "enlistment_offices"
+   ]
+  },
   "law_right_of_assembly": {
    "disallowing_laws": [],
    "group": "lawgroup_free_speech",
@@ -1400,7 +1497,7 @@
     "en": "Slave Trade",
     "zh": "奴隶贸易"
    },
-   "progressiveness": -50,
+   "progressiveness": -100,
    "techs": []
   },
   "law_slavery_banned": {
@@ -1410,7 +1507,7 @@
     "en": "Slavery Banned",
     "zh": "禁止蓄奴"
    },
-   "progressiveness": 100,
+   "progressiveness": 25,
    "techs": []
   },
   "law_social_monarchy": {
@@ -1514,6 +1611,18 @@
    },
    "progressiveness": -25,
    "techs": []
+  },
+  "law_third_section": {
+   "disallowing_laws": [],
+   "group": "lawgroup_internal_security",
+   "name": {
+    "en": "Third Section",
+    "zh": "第三办公厅"
+   },
+   "progressiveness": -25,
+   "techs": [
+    "law_enforcement"
+   ]
   },
   "law_total_separation": {
    "disallowing_laws": [

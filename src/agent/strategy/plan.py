@@ -1,115 +1,156 @@
-"""每月一次的总决策：把各模块的候选合成一份计划。
+"""All policy outputs cross the same intent and resource boundary."""
+from dataclasses import replace
+from math import ceil
 
-各组的执行语义（runner 负责）：
-- tax：至多一条；
-- reform：至多一条，改组政府（之后本月不再推法律：成功率要等下个月按新政府重算）；
-- research / law：按顺序尝试，第一条成功即止（游戏同时只能研究一项、推行一条法律）；
-- build：按顺序尝试，成功 build_slots 个即止；
-- pm：逐条尝试（现行方式已可接受时 Actions 直接跳过）。
-"""
-
-from __future__ import annotations
-
-from dataclasses import dataclass, field
-
-from agent.gamedata import GameData
-from agent.observe import LawOption, Snapshot
-from agent.strategy import budget, companies, construction, consumption, decrees, expansion, institutions, politics, production, privatization, research, subsidies, trade
-from agent.strategy import config as strategy_config
-from agent.strategy.config import Decision
+from agent.observe import WorldSnapshot
+from agent.strategy import (budget, companies, config, construction, consumption, decrees,
+                            events, expansion, institutions, operations, politics, privatization,
+                            production, research, subsidies, trade)
+from agent.strategy.allocation import Cost, ExecutionPlan, HORIZON, coordinate
+from agent.strategy.config import Decision, profile
+from agent.strategy.facts import derive, opens_institution
+from agent.strategy.intents import intent
 
 
-@dataclass
-class Plan:
-    tax: Decision | None = None
-    reform: Decision | None = None
-    research: list[Decision] = field(default_factory=list)
-    research_queue: list[Decision] = field(default_factory=list)
-    law: list[Decision] = field(default_factory=list)
-    institution: list[Decision] = field(default_factory=list)
-    decree: list[Decision] = field(default_factory=list)
-    incorporate: list[Decision] = field(default_factory=list)
-    privatize: list[Decision] = field(default_factory=list)
-    company: list[Decision] = field(default_factory=list)
-    subsidy: list[Decision] = field(default_factory=list)
-    consumption: list[Decision] = field(default_factory=list)
-    trade: list[Decision] = field(default_factory=list)
-    build: list[Decision] = field(default_factory=list)
-    build_slots: int = 0
-    pm: list[Decision] = field(default_factory=list)
+def legislation(gd, w, f, stall, blocked):
+    active = {law.key for law in w.laws.values()}
+    for r in w.commitments:
+        if (r["law"] in active and r.get("simple_transfer") and r["status"] != "pending"
+                and r.get("binding_days_left") == 0):
+            yield intent(gd, w, Decision("treaty_cleanup", dict(name=r["name"], law=r["law"]), "义务完成"),
+                         "外交", 200, conflicts=("treaty",), checks=("no_exit_penalty",))
+    fallback = politics.fallback_ready(w, stall)
+    allowed = politics.guard_fragile_unity([(o.group, o.key) for o in w.options], f.unity)
+    options = [o for o in w.options if (o.group, o.key) in allowed]
+    viable = [o for o in options if blocked.get(o.key, 0) <= f.month]
+    reform = politics.reform(w, viable, f.enacting, fallback)
+    if reform:
+        reform.args["names"] = [i.name for i in w.igs if i.index in reform.args["members"]]
+        yield intent(gd, w, reform, "改组", 220, key="reform", conflicts=("legislation",))
+    if f.enacting:
+        progress = w.country["law_enactment"]
+        if ((progress.get("setbacks") or 0) >= 2 and (progress.get("stall") or 0) > .65
+                and progress.get("success") is not None and progress["success"] < .03):
+            yield intent(gd, w, Decision("stop_enacting", dict(law=f.enacting), "连续受阻，成功率极低"),
+                         "法律", 225, conflicts=("legislation",))
+        return
+    laws = politics.candidates(w, options, None, fallback)
+    eligible = {d.args["law"] for d in laws}
+    for opt in options:
+        if opt.key in eligible:
+            continue
+        reason = politics.institution_block(w, opt) or opt.why_not or "合法性、推进或通过概率不足"
+        d = Decision("enact_law", {"law": opt.key}, f"受阻 {opt.stall:.0%}", politics.pass_chance(opt))
+        yield intent(gd, w, d, "法律", 0, key=opt.key, blocked=reason, checks=("valid_law", "pass_chance"))
+    for rank, d in enumerate(laws):
+        opt = next(o for o in options if o.key == d.args["law"])
+        bureaucracy = 0
+        if opens_institution(w, opt):
+            bureaucracy = abs(w.country.get("institution_level_cost") or 0) or None
+        if opt.key == "law_interventionism":
+            bureaucracy = f.reform_cost
+        d.why += f"，受阻 {opt.stall:.0%}，集团净支持 {f.support[opt.key]:.0%}"
+        yield intent(gd, w, d, "法律", 205 - rank, key=opt.key, conflicts=("legislation",),
+                     cost=Cost(bureaucracy=bureaucracy), checks=("valid_law", "pass_chance"))
+    target = politics.commitment_target(w, viable)
+    if not target or any(r["law"] == target.key or r["status"] == "pending" for r in w.commitments):
+        return
+    spec = profile(w)["diplomacy"]["law_commitment"]
+    projected = politics.pass_chance(replace(target, success=target.success + .05))
+    for partner in spec["partners"]:
+        d = Decision("law_commitment", dict(partner=partner, law=target.key, days=spec["binding_days"]),
+                     f"预计承诺后通过率 {projected:.0%}")
+        yield intent(gd, w, d, "条约", 180, key=f"commit:{partner}:{target.key}",
+                     conflicts=("legislation", "treaty"), cost=Cost(weekly=spec["max_weekly_transfer"]),
+                     blocked="承诺后仍高风险" if projected < .20 or target.stall >= .55 else "",
+                     checks=("no_existing_commitment", "acceptable_transfer"))
 
-    def summary(self, limit: int = 5) -> list[str]:
-        lines = []
-        if self.tax:
-            lines.append(f"税：{self.tax}")
-        if self.research:
-            lines.append(f"研究：{self.research[0]}")
-        lines += [f"研究队列：{d.args['tech']}" for d in self.research_queue[:limit]]
-        if self.reform:
-            lines.append(f"政府：{self.reform}")
-        if self.law:
-            lines.append(f"法律：{self.law[0]}")
-        lines += [f"机构：{d}" for d in self.institution[:limit]]
-        lines += [f"法令：{d}" for d in self.decree[:limit]]
-        lines += [f"并入：{d}" for d in self.incorporate[:limit]]
-        lines += [f"私有化：{d}" for d in self.privatize[:limit]]
-        lines += [f"公司：{d}" for d in self.company[:limit]]
-        lines += [f"补贴：{d}" for d in self.subsidy[:limit]]
-        lines += [f"消费税：{d}" for d in self.consumption[:limit]]
-        lines += [f"贸易：{d}" for d in self.trade[:limit]]
-        lines += [f"建造：{d}" for d in self.build[:max(self.build_slots, 0)][:limit]]
-        lines += [f"生产方式：{d}" for d in self.pm[:limit]]
-        return lines
+
+def policies(gd, w, f, memory, blocked, urgent):
+    if w.events:
+        ev = w.events[0]
+        idx = events.pick(ev, w.country.get("tag", ""), w, f.unity)
+        option = next((o for o in ev["options"] if o["option"] == idx), {})
+        cost = events.option_cost(option)
+        yield intent(gd, w, Decision("event", dict(event_id=ev["id"], option=idx), ev["title"]),
+                     "事件", 500, cost=Cost(*cost) if cost else Cost(),
+                     blocked="没有安全选项" if idx is None or cost is None else "")
+        return
+    if f.treasury.emergency:
+        if not w.country.get("construction_paused"):
+            yield intent(gd, w, Decision("pause", {}, "保护国库"), "财政", 400, key="pause")
+    elif w.country.get("construction_paused") and not urgent:
+        yield intent(gd, w, Decision("resume", {}, "恢复政府施工"), "财政", 400, key="resume")
+    if not urgent or f.treasury.emergency:
+        for d in subsidies.candidates(w):
+            yield intent(gd, w, d, "补贴", 25 if d.args["on"] else 290)
+    if urgent:
+        return
+    tax = budget.decide(w, f)
+    if tax:
+        yield intent(gd, w, tax, "税率", 250, key="tax")
+    yield from legislation(gd, w, f, memory.law_stall, blocked)
+    for d in operations.foreign(w, memory.diplo_offset):
+        exclusive = (d.kind,) if d.kind != "proposal" else ()
+        yield intent(gd, w, d, "外交", 32 + d.score, conflicts=exclusive)
+    for d in operations.military(w):
+        yield intent(gd, w, d, "军事", 240 if d.kind == "disband" else 30)
+    for d in operations.journal(w):
+        yield intent(gd, w, d, "日志", 80, conflicts=("journal",))
+    techs = research.candidates(gd, w.researched, None, config.tech_priority(w), config.tech_blacklist(w))
+    if not w.researching:
+        for d in techs:
+            yield intent(gd, w, d, "科研", 200, conflicts=("research",))
+    elif w.research_queue == ():
+        queued = [d for d in techs if d.args["tech"] != w.researching][:2]
+        for i, d in enumerate(queued):
+            yield intent(gd, w, replace(d, kind="queue_research"), "科研", 195, key="queue:" + d.args["tech"],
+                         requires=("queue:" + queued[0].args["tech"],) if i else ())
+    for category, priority, actions in (
+        ("机构", 85, institutions.candidates(w, facts=f)),
+        ("法令", 70, decrees.candidates(w)),
+        ("并入", 25, expansion.candidates(w, facts=f)),
+        ("私有化", 24, privatization.candidates(w)),
+        ("公司", 25, companies.candidates(w)),
+        ("消费税", 60, consumption.candidates(w, facts=f)),
+        ("贸易", 50, trade.candidates(w)),
+        ("生产", 35, production.candidates(gd, w, w.researched, memory.pm_offset, f)
+         + production.logging_candidates(gd, w, w.researched)
+         + production.university_candidates(gd, w, w.researched)
+         + production.financial_candidates(gd, w, w.researched)
+         + production.construction_pm_candidates(gd, w, w.researched)),
+    ):
+        for d in actions:
+            yield intent(gd, w, d, category, priority)
+    for d in construction.candidates(gd, w, w.researched, w.costs, f):
+        project = intent(gd, w, d, "建造", d.score)
+        yield project
+        # Small countries may have only one eligible state. Model successive
+        # levels of short jobs, each dependent on the previous level.
+        if d.args["building"] == construction.SECTOR and project.cost.points:
+            levels = ceil(HORIZON * min(f.government_capacity, f.project_speed) / project.cost.points)
+            prior = project
+            for n in range(2, levels + 1):
+                prior = replace(project, key=f"{project.key}:{n}", requires=(prior.key,),
+                                priority=project.priority / n)
+                yield prior
 
 
-def decide(gd: GameData, snap: Snapshot, researched: set[str], costs: dict[str, float],
-           enacting: str | None, pm_offset: int = 0, law_options: list[LawOption] | None = None,
-           law_stall: int = 0) -> Plan:
-    options = law_options or []
-    commitment = politics.commitment_target(snap, options) if not enacting else None
-    fallback = politics.fallback_ready(snap, law_stall)
-    if commitment is not None and not fallback:
-        options = [commitment]  # 先补路线首法支持，不让后面的100%警察法占住立法槽
-    next_law = None
-    for group, key in politics.targets(snap):
-        current = snap.laws.get(group)
-        if current and current.key != key:
-            next_law = key
-            opt = next((o for o in (law_options or []) if o.key == key), None)
-            if opt and politics.institution_block(snap, opt) and snap.country.get('institution_level_cost') is not None:
-                snap.country['bureaucracy_target'] = abs(snap.country['institution_level_cost']) + float(
-                    strategy_config.profile(snap).get('institution_bureaucracy_buffer', 500))
-            break
-    economy = snap.laws.get('lawgroup_economic_system')
-    c = snap.country
-    if (economy and economy.key == 'law_traditionalism'
-            and (enacting == 'law_interventionism' or next_law == 'law_interventionism')
-            and c.get('bureaucracy_income') is not None and c.get('bureaucracy') is not None):
-        # 传统主义的人口行政花费-25%将消失：按非机构消耗估算预留，实际差额继续驱动补建。
-        population_cost = max(0, c['bureaucracy_income'] - c['bureaucracy'] - (c.get('institutions') or 0))
-        c['bureaucracy_target'] = max(float(c.get('bureaucracy_target') or 500), population_cost / 3 + 500)
-    build = construction.candidates(gd, snap, researched, costs)
-    # 队列硬停时 slots()=0，但优先项目（部门/食品/行政/大学/贸易中心）仍值得排 2 个
-    build_slots = construction.slots(snap)
-    return Plan(
-        tax=budget.decide(snap),
-        reform=politics.reform(snap, options, enacting, fallback),
-        research=research.candidates(gd, researched, snap.researching, strategy_config.tech_priority(snap),
-                                     strategy_config.tech_blacklist(snap)),
-        law=politics.candidates(snap, options, enacting, fallback),
-        institution=institutions.candidates(snap),
-        decree=decrees.candidates(snap),
-        incorporate=expansion.candidates(snap),
-        privatize=privatization.candidates(snap),
-        company=companies.candidates(snap),
-        subsidy=subsidies.candidates(snap),
-        consumption=consumption.candidates(snap),
-        trade=trade.candidates(snap),
-        build=build,
-        build_slots=build_slots,
-        pm=production.candidates(gd, snap, researched, pm_offset)
-           + production.logging_candidates(gd, snap, researched)
-           + production.university_candidates(gd, snap, researched)
-           + production.financial_candidates(gd, snap, researched)
-           + production.construction_pm_candidates(gd, snap, researched),
-    )
+def prepare(gd, world: WorldSnapshot, memory, *, urgent=False) -> ExecutionPlan:
+    previous = memory.previous or next((r for r in reversed(memory.history)
+                                        if r.get("date") != str(world.date)), None)
+    f = derive(gd, world, previous)
+    blocked = dict(memory.blocked)
+    for opt in world.options:
+        until = blocked.get("treaty-law:" + opt.key, 0)
+        if until > f.month:
+            spec = profile(world).get("diplomacy", {}).get("law_commitment", {})
+            for partner in spec.get("partners", ()):
+                key = f"commit:{partner}:{opt.key}"
+                blocked[key] = max(until, blocked.get(key, 0))
+    if memory.enacting and not f.enacting and memory.enacting not in {l.key for l in world.laws.values()}:
+        blocked[memory.enacting] = f.month + 24
+    plan = coordinate(gd, world, f, policies(gd, world, f, memory, blocked, urgent), blocked)
+    if world.events:
+        plan.interrupt = "event"
+    return plan

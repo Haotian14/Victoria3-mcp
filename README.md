@@ -1,5 +1,9 @@
 # Victoria3-mcp
 
+2026-11-14：[第二阶段建设规划重构](docs/refactor-phase2-2026-11-14.md)已接入。建设需求、维护费估算、共同预算与执行前队列核验分离；advise 可查看获批项目、报价来源及未满足目标。经济效果尚待实机对照。
+
+2026-11-14：已开始[控制层重构](docs/refactor-phase1-2026-11-14.md)。MCP/CLI 共用持久会话与操作锁，冷却按游戏日期计算；重复同日 step 复用结果。外部同日读档后，或核验未完成操作后，可用 MCP `reset_session` 清除旧控制记忆。本轮尚未实机验证经济效果。
+
 让程序玩《维多利亚 3》(Victoria 3)。思路与 [sts2-mcp](https://github.com/Haotian14/sts2-mcp)
 一致：**策略写在代码里**（`src/agent/strategy/`），模型通过 MCP 调用，不靠把攻略塞进上下文。
 

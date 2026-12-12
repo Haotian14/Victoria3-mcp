@@ -78,6 +78,24 @@ class Names:
 # ---------------------------------------------------------------- 各类定义
 
 
+def references(value: Any) -> list[str]:
+    """Flatten repeated reference blocks while preserving their declared order.
+
+    pdx.to_obj preserves repeated keys as a list of their values. Thus two
+    disallowing_laws={...} blocks produce list[list[str]], not list[str].
+    Consumers need one flat set of references, with duplicates removed.
+    """
+    out: list[str] = []
+    for item in pdx.as_list(value):
+        if isinstance(item, list):
+            out.extend(references(item))
+        elif isinstance(item, str):
+            out.append(item)
+        else:
+            raise ValueError(f"Expected an identifier reference, got {item!r}")
+    return list(dict.fromkeys(out))
+
+
 def extract_goods(names: Names) -> dict[str, Any]:
     # 存档里的商品按定义顺序编号（market price_trend.channels、建筑 input_goods 的键），记下 index
     return {
@@ -105,9 +123,9 @@ def extract_production_methods(names: Names) -> dict[str, Any]:
                     employment[m.group(1)] = employment.get(m.group(1), 0) + val
         out[k] = {
             "name": names(k),
-            "techs": pdx.as_list(v.get("unlocking_technologies")),
-            "unlocking_laws": pdx.as_list(v.get("unlocking_laws")),
-            "disallowing_laws": pdx.as_list(v.get("disallowing_laws")),
+            "techs": references(v.get("unlocking_technologies")),
+            "unlocking_laws": references(v.get("unlocking_laws")),
+            "disallowing_laws": references(v.get("disallowing_laws")),
             "inputs": inputs,
             "outputs": outputs,
             "employment": employment,
@@ -117,7 +135,7 @@ def extract_production_methods(names: Names) -> dict[str, Any]:
 
 def extract_pm_groups(names: Names) -> dict[str, Any]:
     return {
-        k: {"name": names(k), "pms": pdx.as_list(v.get("production_methods"))}
+        k: {"name": names(k), "pms": references(v.get("production_methods"))}
         for k, v in load_dir("production_method_groups").items()
     }
 
@@ -131,8 +149,8 @@ def extract_buildings(names: Names, script_values: dict[str, Any]) -> dict[str, 
         out[k] = {
             "name": names(k),
             "group": v.get("building_group"),
-            "techs": pdx.as_list(v.get("unlocking_technologies")),
-            "pmgs": pdx.as_list(v.get("production_method_groups")),
+            "techs": references(v.get("unlocking_technologies")),
+            "pmgs": references(v.get("production_method_groups")),
             "construction": cost if isinstance(cost, (int, float)) else None,
             "buildable": v.get("buildable", True),
             "expandable": v.get("expandable", True),
@@ -147,7 +165,7 @@ def extract_technologies(names: Names) -> dict[str, Any]:
             "name": names(k),
             "era": v.get("era"),
             "category": v.get("category"),
-            "requires": pdx.as_list(v.get("unlocking_technologies")),
+            "requires": references(v.get("unlocking_technologies")),
             "can_research": v.get("can_research", True),
         }
     return out
@@ -163,8 +181,8 @@ def extract_laws(names: Names) -> tuple[dict[str, Any], dict[str, Any]]:
             "name": names(k),
             "group": v.get("group"),
             "progressiveness": v.get("progressiveness"),
-            "techs": pdx.as_list(v.get("unlocking_technologies")),
-            "disallowing_laws": pdx.as_list(v.get("disallowing_laws")),
+            "techs": references(v.get("unlocking_technologies")),
+            "disallowing_laws": references(v.get("disallowing_laws")),
         }
         for k, v in load_dir("laws").items()
     }

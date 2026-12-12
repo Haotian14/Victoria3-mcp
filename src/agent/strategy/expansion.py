@@ -11,17 +11,19 @@ from agent.observe import Snapshot
 from agent.strategy.config import Decision, profile
 
 
-def candidates(snap: Snapshot) -> list[Decision]:
+def candidates(snap: Snapshot, *, facts=None) -> list[Decision]:
     spec = profile(snap).get("incorporate") or {}
     if not spec:
         return []
-    waste = snap.country.get("tax_waste") or 0.0
-    if waste >= float(spec.get("max_tax_waste", 0.10)):
+    waste = facts.tax_waste if facts else snap.country.get("tax_waste")
+    if waste is None or waste >= float(spec.get("max_tax_waste", 0.10)):
         return []
     pool = [s for s in snap.states
             if not s.incorporated and not s.incorporating and s.can_incorporate]
     pool.sort(key=lambda s: s.population or 0, reverse=True)
+    in_progress = sum(s.incorporating for s in snap.states)
+    room = max(0, int(spec.get("max_parallel", 2)) - in_progress)
     return [Decision("state_action", {"state": s.id, "cmd": "IncorporateState"},
                      f"并入未合并州 {s.name}（人口 {s.population or 0:,.0f}；"
                      f"当前税收浪费 {waste:.0%}）")
-            for s in pool[: int(spec.get("max_per_month", 2))]]
+            for s in pool[: min(room, int(spec.get("max_per_month", 2)))]]

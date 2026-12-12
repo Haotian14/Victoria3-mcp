@@ -1,7 +1,7 @@
 """生产方式：已建成的建筑按「增加值 − 工资」挑每组最赚钱的已解锁方式。
 
 - 只在差距明显时换：目标方式利润领先 SWITCH_MARGIN 以内的都算「可接受」，现行方式在其中就不动；
-  换过的建筑 runner 冷却 24 个月。普鲁士自测里 10% 的门槛不够：纺织厂在两种方式间来回切了 34 次 ——
+  换过的建筑执行后冷却 24 个月。普鲁士自测里 10% 的门槛不够：纺织厂在两种方式间来回切了 34 次 ——
   自己一产出，那种商品就跌价，「最优」又翻回去，每次切换还有一段适应期的减产；
 - 产出不是商品的方式组不碰（建造部门、行政机构）：模型只看得到投入成本、看不到建造点数，
   会把铁框架降回木制（普鲁士自测建造力因此从 45 掉到 24）；
@@ -14,6 +14,7 @@ from __future__ import annotations
 from agent.gamedata import GameData
 from agent.observe import Snapshot
 from agent.strategy import economy
+from agent.strategy.facts import ESSENTIALS
 from agent.strategy.config import Decision, cfg, profile
 from agent.strategy.construction import SECTOR, _prices, _wage_rates
 
@@ -54,7 +55,7 @@ def _price_ratio(prices: dict[str, float], base: dict[str, float], good: str) ->
     return prices.get(good, 0.0) / base[good] if base.get(good) else 999.0
 
 
-def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int = 0) -> list[Decision]:
+def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int = 0, facts=None) -> list[Decision]:
     prices = _prices(gd, snap)
     base = gd.base_prices()
     jobs = labor_surplus(snap)
@@ -75,7 +76,15 @@ def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int =
     rest = [t for t in owned if t[1] not in PM_PRIORITY]
     start = offset % len(rest) if rest else 0
     rest = rest[start:] + rest[:start]
-    owned = priority + rest
+    # Rotate both groups and reserve scanning room for ordinary industries.
+    # A fixed priority prefix can otherwise hide every other building forever.
+    start = offset % len(priority) if priority else 0
+    priority = priority[start:] + priority[:start]
+    priority_quota = MAX_PER_MONTH // 2 if rest else MAX_PER_MONTH
+    ordinary_quota = MAX_PER_MONTH - min(len(priority), priority_quota)
+    owned = priority[:priority_quota] + rest[:ordinary_quota]
+    if len(owned) < MAX_PER_MONTH:
+        owned += priority[priority_quota:priority_quota + MAX_PER_MONTH - len(owned)]
 
     out: list[Decision] = []
     for s, key, row in owned[:MAX_PER_MONTH]:
@@ -92,9 +101,20 @@ def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int =
                         if employment_delta(gd, pm) >= 0 or _necessity_shortage(gd, pm, prices, base)]
                 if safe:
                     options = safe
-            ranked = sorted(options, key=lambda pm: economy.pm_profit(gd, pm, prices, wage), reverse=True)
+
+            def utility(pm):
+                value = economy.pm_profit(gd, pm, prices, wage)
+                if facts is None:
+                    return value
+                method = gd.pms[pm]
+                for field, sign in (("outputs", 1), ("inputs", -1)):
+                    for g, q in method[field].items():
+                        weight = 2 if facts.distress and g in ESSENTIALS else 1
+                        value += sign * weight * facts.shortages.get(g, 0) * q * prices.get(g, 0)
+                return value
+            ranked = sorted(options, key=utility, reverse=True)
             best = economy.pm_profit(gd, ranked[0], prices, wage)
-            ok = [pm for pm in ranked if economy.pm_profit(gd, pm, prices, wage) >= best - abs(best) * SWITCH_MARGIN]
+            ok = [pm for pm in ranked if utility(pm) >= utility(ranked[0]) - abs(utility(ranked[0])) * SWITCH_MARGIN]
             out.append(Decision("set_pm", {"state": s.id, "building": key, "pm": ranked[0], "acceptable": ok},
                                 f"{s.name} {pmg}：每级周利润 {best:,.0f}"))
     return out
@@ -152,9 +172,6 @@ def construction_pm_candidates(gd: GameData, snap: Snapshot, researched: set[str
     laws = {l.key for l in snap.laws.values() if l.key}
     target = ""
     iron_ratio = float(spec.get("iron_price_ratio", 0.75))
-    early_year = int(spec.get("early_until_year", 0) or 0)
-    if early_year and snap.date.year < early_year:
-        iron_ratio = float(spec.get("early_iron_price_ratio", iron_ratio))
     if (economy.pm_unlocked(gd, steel, researched, laws)
             and _price_ratio(prices, base, "steel") <= float(spec.get("steel_price_ratio", 1.0))):
         target = steel

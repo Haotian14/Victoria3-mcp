@@ -26,6 +26,9 @@ class GameData:
     def __init__(self) -> None:
         loaded = {name: _load(name) for name in TABLES}
         self.version: str | None = loaded["goods"].get("game_version")
+        versions = {name: data.get("game_version") for name, data in loaded.items()}
+        if not self.version or any(version != self.version for version in versions.values()):
+            raise RuntimeError(f"静态游戏数据版本不一致: {versions}")
         self.goods: dict[str, dict] = loaded["goods"]["goods"]
         self.buildings: dict[str, dict] = loaded["buildings"]["buildings"]
         self.pms: dict[str, dict] = loaded["production_methods"]["production_methods"]
@@ -76,6 +79,25 @@ class GameData:
 @lru_cache(maxsize=1)
 def get() -> GameData:
     return GameData()
+
+
+def validate_installed_version() -> None:
+    """Refuse live play when the extracted tables do not match this install."""
+    import json
+    from agent import paths
+
+    settings = os.path.join(paths.game_dir(), "launcher", "launcher-settings.json")
+    try:
+        with open(settings, encoding="utf-8") as stream:
+            installed = json.load(stream).get("rawVersion")
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"无法读取游戏版本: {settings}") from exc
+    data_version = get().version
+    if not installed or installed != data_version:
+        raise RuntimeError(
+            f"游戏版本 {installed or 'unknown'} 与静态数据版本 {data_version or 'unknown'} 不一致；"
+            "请先运行 python tools/extract_gamedata.py 并重启 MCP"
+        )
 
 
 @lru_cache(maxsize=1)

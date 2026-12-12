@@ -17,11 +17,15 @@
 from __future__ import annotations
 
 import ctypes
+import json
+import os
+import struct
 import time
 from typing import Any
 
-from agent.actions import ARMIES, FLEETS, PLAYS, ActionResult, Actions
-from agent.bridge import GameError, PLAYER, PLAYER_MUT, plain
+from agent import paths
+from agent.actions import ARMIES, FLEETS, PLAYS, ActionResult, ActionStatus, Actions
+from agent.bridge import BridgeError, GameError, PLAYER, PLAYER_MUT, plain, object_type_name, vtable_type_name
 
 SHIP_LIST = f"{PLAYER_MUT}.GetShipList"
 # 舰船选择只在造船/编队面板的编辑模式里存在；.Self 是让数据系统把它当成非 const 上下文
@@ -633,8 +637,8 @@ class Coverage(Actions):
     def recruit_conscripts(self, formation: int, unit_type: str, count: int = 1) -> ActionResult:
         """招募预备征召营（不动员），走编队的招募按钮及州列表 OnClick。
 
-        1.13.11 MapListPanelManager：+0是面板指针数组，+0xc是数量，+0x18是活动下标。
-        征召面板下标33。只读定位真实面板，再调用真实UI回调，不写游戏内存。
+        MapListPanelManager：+0是面板指针数组，+0xc是数量，+0x18是活动下标。
+        按RTTI核验真实征召面板，兼容1.13/1.15的面板序号变化，不写游戏内存。
         """
         if not 1 <= count <= 50:
             raise ValueError("count 取1..50")
@@ -657,9 +661,11 @@ class Coverage(Actions):
             data = int.from_bytes(header[:8], "little")
             size = int.from_bytes(header[12:16], "little", signed=True)
             index = int.from_bytes(header[24:28], "little", signed=True)
-            if not data or not 0 <= index < size <= 128 or index != 33:
+            if not data or not 0 <= index < size <= 128:
                 raise GameError(f"征召面板布局不匹配：index={index}, size={size}")
             panel = int.from_bytes(self.b.mem_read(data + index * 8, 8), "little")
+            if object_type_name(self.b, panel) != b".?AVCMapListActivateConscriptionCenterPanel@@":
+                raise GameError(f"活动面板类型不是征召面板：index={index}")
             pp = [(f"=@{panel:x}", 0)]
             fields = ["MapListOption.CanClick",
                       "MapListOption.GetActivateConscriptionCenterData.GetNumExpectedConscripts",
@@ -699,20 +705,50 @@ class Coverage(Actions):
         "SwayCountryPanel": 0x45E1CE8,
         "TransferFormationPopup": 0x45E7440,
         "PowerBlocFormation": 0x45D3D38,
+        "Strait": 0x4490548,
     }
+
+    def _legacy_layout_reason(self) -> str:
+        """Fixed RVAs/layouts below were researched only on 1.13.11."""
+        try:
+            settings = os.path.join(paths.game_dir(), "launcher", "launcher-settings.json")
+            with open(settings, encoding="utf-8") as stream:
+                installed = json.load(stream).get("rawVersion")
+        except (OSError, ValueError, TypeError, AttributeError):
+            installed = None
+        if installed != "1.13.11":
+            return f"旧 RVA/窗口布局仅在 1.13.11 调研；当前版本 {installed or 'unknown'} 未验证，未执行"
+        return ""
+
+    def _legacy_block(self, name: str) -> ActionResult | None:
+        reason = self._legacy_layout_reason()
+        return ActionResult(False, name, reason, status=ActionStatus.BLOCKED) if reason else None
 
     def _info_bar_ptr(self) -> int:
         return int.from_bytes(self.b.eval_raw("InformationPanelBar.AccessSelf")[8:16], "little")
 
     def _scan_vtable(self, rva: int, near: int | None = None, radius: int = 0x8000000) -> list[int]:
         """在游戏进程里找第一个字段是指定 vtable 的对象（窗口单例）。near 给定时只扫附近。"""
+        reason = self._legacy_layout_reason()
+        if reason:
+            raise GameError(reason)
+        expected = next((name for name, value in self._VTABLES.items() if value == rva), None)
+        if expected is None:
+            raise GameError("未登记的旧 RVA，未扫描")
+        try:
+            base = int(self.b.health()["base"], 16)
+            actual = vtable_type_name(self.b, base + rva)
+        except (BridgeError, GameError, KeyError, ValueError, TypeError, struct.error) as exc:
+            raise GameError("旧 RVA 的 RTTI 无法核验，未扫描或执行") from exc
+        if actual != f".?AVC{expected}@@".encode("ascii"):
+            raise GameError(f"旧 RVA 的 RTTI 类型不匹配：{expected}，未扫描或执行")
         class MBI(ctypes.Structure):
             _fields_ = [("BaseAddress", ctypes.c_void_p), ("AllocationBase", ctypes.c_void_p),
                         ("AllocationProtect", ctypes.c_uint32), ("PartitionId", ctypes.c_uint16),
                         ("RegionSize", ctypes.c_size_t), ("State", ctypes.c_uint32),
                         ("Protect", ctypes.c_uint32), ("Type", ctypes.c_uint32)]
 
-        target = (int(self.b.health()["base"], 16) + rva).to_bytes(8, "little")
+        target = (base + rva).to_bytes(8, "little")
         k = ctypes.WinDLL("kernel32", use_last_error=True)
         h = k.OpenProcess(0x0410, False, self._pid())
         if not h:
@@ -743,6 +779,9 @@ class Coverage(Actions):
 
     def add_war_goal(self, play: int = 0, type_index: int = 0, goal_index: int = 0) -> ActionResult:
         """外交博弈面板的「添加战争目标」：开 AddWarGoalPanel，选类型，点 AddWarGoal。"""
+        blocked = self._legacy_block("添加战争目标")
+        if blocked:
+            return blocked
         play_path = [(PLAYS, play)]
         try:
             self.b.exec("InformationPanelBar.OpenAddWarGoalPanel(DiplomaticPlay.Self,GetPlayer.Self)", path=play_path)
@@ -784,6 +823,9 @@ class Coverage(Actions):
     def create_sway(self, play: int = 0, country: str = "", type_index: int = -1,
                     offer: int = -1) -> ActionResult:
         """诱导第三国（SwayCountryPanel.CreateSway）：开面板，必要时选提议类型，逐个试可用提议。"""
+        blocked = self._legacy_block(f"诱导 {country}")
+        if blocked:
+            return blocked
         try:
             self.b.exec("InformationPanelBar.OpenSwayCountryPanel(DiplomaticPlay.Self,Country.Self)",
                         path=[(PLAYS, play), (self.country_ref(country), 0)])
@@ -813,9 +855,19 @@ class Coverage(Actions):
 
     def transfer_formation(self, left: int, right: int = -1, fleets: bool = False) -> ActionResult:
         """编队之间转移单位（TransferFormationPopup.Confirm）：开弹窗，设右侧编队，再看是否就绪。"""
+        blocked = self._legacy_block(f"编队转移 {left}→{right}")
+        if blocked:
+            return blocked
         path = self._formation_path(left, fleets)
         popup = self._popup_after_open("PopupManager.ShowTransferFormation(MilitaryFormation.AccessSelf)",
                                        path)
+        try:
+            actual = object_type_name(self.b, popup)
+        except (BridgeError, GameError, ValueError, TypeError, struct.error):
+            actual = None
+        if actual != b".?AVCTransferFormationPopup@@":
+            return ActionResult(False, f"编队转移 {left}→{right}", "弹窗 RTTI 类型未通过核验，未执行转移",
+                                status=ActionStatus.BLOCKED)
         pp = [(f"=@{popup:x}", 0)]
         if right >= 0:
             try:
@@ -831,6 +883,9 @@ class Coverage(Actions):
 
     def power_bloc_formation(self) -> ActionResult:
         """成立权力集团（PowerBlocFormation.Confirm）：开面板，确认默认身份/原则是否已就绪。"""
+        blocked = self._legacy_block("成立权力集团")
+        if blocked:
+            return blocked
         try:
             self.b.exec("InformationPanelBar.OpenPowerBlocFormationPanel")
         except GameError as e:
@@ -993,6 +1048,9 @@ class Coverage(Actions):
 
     # ------------------------------------------------------------ 海峡
     def _strait_ptr(self) -> int | None:
+        reason = self._legacy_layout_reason()
+        if reason:
+            raise GameError(reason)
         if not hasattr(self, "_strait_ptrs"):
             self._strait_ptrs = self._scan_vtable(0x4490548)   # 1.13.11 CStrait vtable
         return self._strait_ptrs[0] if self._strait_ptrs else None
@@ -1001,6 +1059,9 @@ class Coverage(Actions):
         """海峡命令：kind=toll/access/allowed，value 是档位（NoTolls/LowTolls/...、
         Open/NoMilitary/Closed、OnlyController/OnlyAllies/NoEnemies）。
         命令只在玩家『完全控制』海峡时可用；没完全控制时返回原因。"""
+        blocked = self._legacy_block("海峡操作")
+        if blocked:
+            return blocked
         if not hasattr(self, "_strait_ptrs"):
             self._strait_ptrs = self._scan_vtable(0x4490548)   # 1.13.11 CStrait vtable
         ptrs = self._strait_ptrs

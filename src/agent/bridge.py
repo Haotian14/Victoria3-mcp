@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 from typing import Any
 
 import httpx
@@ -39,6 +40,25 @@ class BridgeError(RuntimeError):
 
 class GameError(RuntimeError):
     """游戏侧拒绝：表达式不合法、动作不可用、求值失败。"""
+
+
+def object_type_name(bridge: "Bridge", pointer: int) -> bytes:
+    """Read an x64 MSVC object's RTTI name, never infer its type from UI index."""
+    if not pointer:
+        raise GameError("对象指针为空，无法核验类型")
+    vtable = struct.unpack("<Q", bridge.mem_read(pointer, 8))[0]
+    return vtable_type_name(bridge, vtable)
+
+
+def vtable_type_name(bridge: "Bridge", vtable: int) -> bytes:
+    """Read RTTI directly from a vtable before using a version-specific RVA."""
+    if vtable < 8:
+        raise GameError("虚表指针无效，无法核验类型")
+    locator = struct.unpack("<Q", bridge.mem_read(vtable - 8, 8))[0]
+    signature, _, _, type_rva, _, self_rva = struct.unpack("<6I", bridge.mem_read(locator, 24))
+    if signature != 1:
+        raise GameError("对象RTTI布局未知，未执行操作")
+    return bridge.mem_read(locator - self_rva + type_rva + 16, 160).split(b"\0", 1)[0]
 
 
 # 界面文本里的格式标记：\x15tooltippable_name \x15tooltip:...,...,Tooltip 名字\x15!\x15!

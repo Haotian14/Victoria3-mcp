@@ -1,5 +1,5 @@
 {
- "game_version": "1.13.11",
+ "game_version": "1.15.1",
  "goods": {
   "aeroplanes": {
    "category": "military",
@@ -31,7 +31,7 @@
   "automobiles": {
    "category": "luxury",
    "cost": 100,
-   "index": 46,
+   "index": 47,
    "name": {
     "en": "Automobiles",
     "zh": "汽车"
@@ -67,10 +67,19 @@
   "coffee": {
    "category": "luxury",
    "cost": 50,
-   "index": 42,
+   "index": 43,
    "name": {
     "en": "Coffee",
     "zh": "咖啡"
+   }
+  },
+  "copper": {
+   "category": "industrial",
+   "cost": 40,
+   "index": 27,
+   "name": {
+    "en": "Copper",
+    "zh": "铜"
    }
   },
   "dye": {
@@ -94,7 +103,7 @@
   "engines": {
    "category": "industrial",
    "cost": 60,
-   "index": 30,
+   "index": 31,
    "name": {
     "en": "Engines",
     "zh": "发动机"
@@ -103,7 +112,7 @@
   "explosives": {
    "category": "industrial",
    "cost": 50,
-   "index": 35,
+   "index": 36,
    "name": {
     "en": "Explosives",
     "zh": "炸药"
@@ -121,7 +130,7 @@
   "fertilizer": {
    "category": "industrial",
    "cost": 30,
-   "index": 33,
+   "index": 34,
    "name": {
     "en": "Fertilizer",
     "zh": "肥料"
@@ -130,7 +139,7 @@
   "fine_art": {
    "category": "luxury",
    "cost": 200,
-   "index": 52,
+   "index": 53,
    "name": {
     "en": "Fine Art",
     "zh": "艺术品"
@@ -148,7 +157,7 @@
   "fruit": {
    "category": "luxury",
    "cost": 30,
-   "index": 38,
+   "index": 39,
    "name": {
     "en": "Fruit",
     "zh": "水果"
@@ -166,7 +175,7 @@
   "glass": {
    "category": "industrial",
    "cost": 40,
-   "index": 32,
+   "index": 33,
    "name": {
     "en": "Glass",
     "zh": "玻璃"
@@ -175,7 +184,7 @@
   "gold": {
    "category": "luxury",
    "cost": 100,
-   "index": 51,
+   "index": 52,
    "name": {
     "en": "Gold",
     "zh": "黄金"
@@ -202,7 +211,7 @@
   "hardwood": {
    "category": "industrial",
    "cost": 40,
-   "index": 27,
+   "index": 28,
    "name": {
     "en": "Hardwood",
     "zh": "硬木"
@@ -238,7 +247,7 @@
   "liquor": {
    "category": "luxury",
    "cost": 30,
-   "index": 39,
+   "index": 40,
    "name": {
     "en": "Liquor",
     "zh": "烈酒"
@@ -247,7 +256,7 @@
   "luxury_clothes": {
    "category": "luxury",
    "cost": 60,
-   "index": 49,
+   "index": 50,
    "name": {
     "en": "Luxury Clothes",
     "zh": "高档衣物"
@@ -256,7 +265,7 @@
   "luxury_furniture": {
    "category": "luxury",
    "cost": 60,
-   "index": 50,
+   "index": 51,
    "name": {
     "en": "Luxury Furniture",
     "zh": "高档家具"
@@ -274,7 +283,7 @@
   "meat": {
    "category": "luxury",
    "cost": 30,
-   "index": 37,
+   "index": 38,
    "name": {
     "en": "Meat",
     "zh": "肉类"
@@ -292,7 +301,7 @@
   "oil": {
    "category": "industrial",
    "cost": 40,
-   "index": 29,
+   "index": 30,
    "name": {
     "en": "Oil",
     "zh": "油"
@@ -301,7 +310,7 @@
   "opium": {
    "category": "luxury",
    "cost": 50,
-   "index": 45,
+   "index": 46,
    "name": {
     "en": "Opium",
     "zh": "鸦片"
@@ -319,7 +328,7 @@
   "porcelain": {
    "category": "luxury",
    "cost": 70,
-   "index": 36,
+   "index": 37,
    "name": {
     "en": "Porcelain",
     "zh": "瓷器"
@@ -328,7 +337,7 @@
   "radios": {
    "category": "luxury",
    "cost": 80,
-   "index": 48,
+   "index": 49,
    "name": {
     "en": "Radios",
     "zh": "无线电"
@@ -337,7 +346,7 @@
   "rubber": {
    "category": "industrial",
    "cost": 40,
-   "index": 28,
+   "index": 29,
    "name": {
     "en": "Rubber",
     "zh": "橡胶"
@@ -382,7 +391,7 @@
   "steel": {
    "category": "industrial",
    "cost": 50,
-   "index": 31,
+   "index": 32,
    "name": {
     "en": "Steel",
     "zh": "钢"
@@ -391,7 +400,7 @@
   "sugar": {
    "category": "luxury",
    "cost": 30,
-   "index": 43,
+   "index": 44,
    "name": {
     "en": "Sugar",
     "zh": "糖"
@@ -418,7 +427,7 @@
   "tea": {
    "category": "luxury",
    "cost": 50,
-   "index": 41,
+   "index": 42,
    "name": {
     "en": "Tea",
     "zh": "茶叶"
@@ -427,7 +436,7 @@
   "telephones": {
    "category": "luxury",
    "cost": 70,
-   "index": 47,
+   "index": 48,
    "name": {
     "en": "Telephones",
     "zh": "电话机"
@@ -436,7 +445,7 @@
   "tobacco": {
    "category": "luxury",
    "cost": 40,
-   "index": 44,
+   "index": 45,
    "name": {
     "en": "Tobacco",
     "zh": "烟草"
@@ -445,7 +454,7 @@
   "tools": {
    "category": "industrial",
    "cost": 40,
-   "index": 34,
+   "index": 35,
    "name": {
     "en": "Tools",
     "zh": "工具"
@@ -463,7 +472,7 @@
   "wine": {
    "category": "luxury",
    "cost": 50,
-   "index": 40,
+   "index": 41,
    "name": {
     "en": "Wine",
     "zh": "葡萄酒"

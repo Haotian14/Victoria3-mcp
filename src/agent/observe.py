@@ -9,7 +9,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import FrozenInstanceError, dataclass, field, fields
+from types import MappingProxyType
+from collections.abc import Mapping
+from math import isfinite
 from typing import Any
 
 from agent import gamedata
@@ -50,11 +53,15 @@ COUNTRY_FIELDS = {
     "private_construction_used": "CalcUsedPrivateConstruction",
     "sol": "GetAverageSoLByPopulation",
     "literacy": "GetIncorporatedLiteracyRate",
+    "innovation": "GetWeeklyInnovation",
+    "innovation_cap": "GetWeeklyMaxInnovation",
+    "radicals": "GetNumRadicals",
+    "loyalists": "GetNumLoyalists",
     "prestige": "GetPrestige",
     "legitimacy": "GetGovernmentLegitimacy",
     "queue_government": "GetNumGovernmentConstructionsInQueue",
     "queue_private": "GetNumPrivateConstructionsInQueue",
-    "tax_waste": "GetAverageTaxWaste",           # 官僚不足时上升：建政府行政机构的信号
+    "tax_waste_amount": "GetUnrealizedTaxesFromWaste",
     "unrealized_taxes": "GetUnrealizedTaxes",
     "authority": "GetPowerDelta('authority')",   # 可用权威力（顶栏数字）
     "subsidies": "GetSubsidiesExpenses",         # 每周补贴支出（预算面板合计）
@@ -97,8 +104,21 @@ TRADE_POLICIES = ("TariffsNone", "TariffsLow", "TariffsHigh", "TariffsMax",
                   "SubventionsLow", "SubventionsHigh", "SubventionsMax")
 
 
+class _Row:
+    """采集时可填充，进入世界快照时复制并封存。"""
+    def __setattr__(self, name, value):
+        if getattr(self, "_sealed", False):
+            raise FrozenInstanceError(name)
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        if getattr(self, "_sealed", False):
+            raise FrozenInstanceError(name)
+        object.__delattr__(self, name)
+
+
 @dataclass
-class BuildingRow:
+class BuildingRow(_Row):
     key: str
     path: list[tuple[str, int]]     # 从国家到这一项的列表路径
     levels: int
@@ -117,6 +137,7 @@ class BuildingRow:
     wages_expense: float = 0.0      # 每周工资
     tariffs_paid: float = 0.0
     tolls_paid: float = 0.0
+    financials_complete: bool = True  # live incomplete cash-flow reads cannot authorize new liabilities
 
     @property
     def profit(self) -> float:
@@ -125,7 +146,7 @@ class BuildingRow:
 
 
 @dataclass
-class StateRow:
+class StateRow(_Row):
     index: int                      # 在 AccessStates 里的下标
     id: int
     name: str
@@ -143,6 +164,9 @@ class StateRow:
     incorporating: bool = False             # 正在并入（State.IsIncorporating）
     incorporation_progress: float = 0.0
     can_incorporate: bool = False           # IsValid(IncorporateState)
+    tax_waste_amount: float | None = None
+    uncollected_tax_amount: float | None = None
+    taxation_revenue: float | None = None
     buildings: dict[str, BuildingRow] = field(default_factory=dict)
 
     @property
@@ -156,7 +180,7 @@ class StateRow:
 
 
 @dataclass
-class LawRow:
+class LawRow(_Row):
     group: str
     key: str | None                 # 由中文名对回游戏 id；对不上时为 None
     name: str
@@ -164,16 +188,30 @@ class LawRow:
 
 
 @dataclass
-class IGRow:
+class IGRow(_Row):
     index: int                      # 在 IGS 列表里的下标（改组政府按它）
     name: str
     clout: float
     in_gov: bool
     marginal: bool
+    approval: float | None = None
+    radicals: float | None = None
+    loyalists: float | None = None
 
 
 @dataclass
-class LawOption:
+class InstitutionRow(_Row):
+    name: str
+    level: int | None
+    target: int | None
+    max_level: int | None
+    growth_progress: float | None
+    shrink_progress: float | None
+    available_levels: list[int] | None = None  # None: incomplete read, not no available upgrades
+
+
+@dataclass
+class LawOption(_Row):
     """路线上的一条目标法律：游戏给的能否推行、预计每个检查点的结果概率、各利益集团的态度。"""
     group: str
     key: str
@@ -198,7 +236,7 @@ CHANCE_REQUIREMENT = "立法成功概率高于0%"
 
 
 @dataclass
-class CompanyInfo:
+class CompanyInfo(_Row):
     available: list[str] = field(default_factory=list)   # 可建立的公司类型 key
     existing: list[str] = field(default_factory=list)    # 已成立的公司类型 key
 
@@ -219,6 +257,85 @@ class Snapshot:
     trade_policies: dict[str, dict[str, str]] | None = None   # 商品 → {Import/Export: 当前档位}
     companies: CompanyInfo | None = None       # 公司槽与可建立/已成立的公司类型
     journal_keys: set[str] | None = None       # 进行中的日志条目 key（贸易规则按 JE 调整）
+    government_queue: list[dict[str, Any]] | None = None  # 真实政府队列；None 表示尚未采集
+    institution_details: dict[str, InstitutionRow] | None = None
+
+    def state(self, sid: int) -> StateRow | None:
+        return next((s for s in self.states if s.id == sid), None)
+
+
+def freeze(value):
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: freeze(v) for k, v in value.items()})
+    if isinstance(value, _Row):
+        if getattr(value, "_sealed", False):
+            return value
+        row = type(value)(**{f.name: freeze(getattr(value, f.name)) for f in fields(value)})
+        row._sealed = True
+        return row
+    if isinstance(value, (list, tuple)):
+        return tuple(map(freeze, value))
+    if isinstance(value, (set, frozenset)):
+        return frozenset(map(freeze, value))
+    return value
+
+
+def plain_data(value):
+    """Copy immutable observations into JSON receipts."""
+    if isinstance(value, Mapping):
+        return {k: plain_data(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [plain_data(v) for v in value]
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class WorldSnapshot:
+    """One observation epoch. Snapshot remains the mutable bridge/recording DTO."""
+    date: Date
+    name: str
+    country: Mapping[str, Any]
+    tax_level: str | None
+    researching: str | None
+    laws: Mapping[str, LawRow]
+    prices: Mapping[str, Mapping]
+    states: tuple[StateRow, ...]
+    igs: tuple[IGRow, ...] = ()
+    institutions: tuple[str, ...] | None = None
+    taxed_goods: frozenset[str] | None = None
+    trade_policies: Mapping | None = None
+    companies: CompanyInfo | None = None
+    journal_keys: frozenset[str] | None = None
+    government_queue: tuple[Mapping, ...] | None = None
+    institution_details: Mapping[str, InstitutionRow] | None = None
+    researched: frozenset[str] = frozenset()
+    costs: Mapping = field(default_factory=dict)
+    options: tuple[LawOption, ...] = ()
+    commitments: tuple[Mapping, ...] = ()
+    journal: Mapping = field(default_factory=dict)
+    events: tuple[Mapping, ...] = ()
+    proposals: tuple[Mapping, ...] = ()
+    diplomacy: Mapping = field(default_factory=dict)
+    bloc: Mapping = field(default_factory=dict)
+    movements: tuple[Mapping, ...] = ()
+    army: tuple[Mapping, ...] = ()
+    wars: tuple[Mapping, ...] | None = None
+    research_queue: tuple | None = None
+    wages: Mapping = field(default_factory=dict)
+
+    def __post_init__(self):
+        # Old recordings include controller state and derived metrics. Never import them.
+        raw = {k: v for k, v in self.country.items() if k in COUNTRY_FIELDS
+               or k in ("research_status", "law_enactment")}
+        if raw.get("research_status"):
+            raw["research_status"] = {k: v for k, v in raw["research_status"].items() if k != "progress_ratio"}
+        object.__setattr__(self, "country", raw)
+        for f in fields(self):
+            object.__setattr__(self, f.name, freeze(getattr(self, f.name)))
+
+    @classmethod
+    def capture(cls, snap: Snapshot, **extra):
+        return cls(**{**vars(snap), **extra})
 
     def state(self, sid: int) -> StateRow | None:
         return next((s for s in self.states if s.id == sid), None)
@@ -227,7 +344,8 @@ class Snapshot:
 def _f(text: str | None) -> float | None:
     if text is None or text.startswith(FIELD_ERROR):
         return None
-    return number(text)
+    parsed = number(text)
+    return parsed if parsed is not None and isfinite(parsed) else None
 
 
 def _name_index(kind: str) -> dict[str, str]:
@@ -242,7 +360,8 @@ def _name_index(kind: str) -> dict[str, str]:
 
 def country(b: Bridge) -> tuple[str, dict[str, float | None], str | None, str | None, Date]:
     names = list(COUNTRY_FIELDS)
-    exprs = [f"{PLAYER}.{COUNTRY_FIELDS[n]}" + ("" if n in ("tag", "rank_name") else "|2") for n in names]
+    exprs = [f"{PLAYER}.{COUNTRY_FIELDS[n]}" + (
+        "" if n in ("tag", "rank_name") else "|5" if n == "literacy" else "|2") for n in names]
     exprs += [f"IsValid({PLAYER}.SetTaxLevel{t})" for t in TAX_LEVELS]
     exprs += [f"{PLAYER}.GetCurrentlyResearchedTechnology.GetNameNoFormatting",
               f"{PLAYER}.GetNameNoFormatting", "TimeKeeper.GetCurrentDate.GetString"]
@@ -261,6 +380,7 @@ def country(b: Bridge) -> tuple[str, dict[str, float | None], str | None, str | 
     tax = invalid[0] if len(invalid) == 1 else None
     tech_name = vals[-3]
     tech = _name_index("technologies").get(plain(tech_name)) if tech_name else None
+    out['research_status'] = research_status(b, tech) if tech else None
     out['law_enactment'] = law_progress(b)
     return plain(vals[-2] or ""), out, tax, tech, Date.parse(vals[-1] or "")
 
@@ -328,7 +448,8 @@ STATE_FIELDS = ["State.GetID", "State.GetNameNoFormatting", "State.GetInfrastruc
                 "State.GetYearlyGDP|0", "State.IsIncorporated", "State.IsIsolatedFromMarket",
                 "State.GetNumUnemployedWorkingAdults", "State.CalcTaxCapacity|2", "State.CalcTaxCapacityUsage|2",
                 "State.HasFamine", "State.IsIncorporating", "State.GetIncorporationProgress|3",
-                "IsValid(State.IncorporateState)"]
+                "IsValid(State.IncorporateState)", "State.GetTaxWasteAmount|2",
+                "State.GetUncollectedTaxAmount|2", "State.GetTaxationRevenue|2"]
 
 BUILDING_FIELDS = ["Building.GetBuildingType.GetKey", "Building.GetTotalLevels", "Building.GetExpansionLevelsInQueue",
                    "Building.GetEmploymentPercentage|3", "Building.GetProfitability|1",
@@ -349,7 +470,8 @@ def states(b: Bridge, with_buildings: bool = True) -> list[StateRow]:
                             isolated=r[8] == "1", unemployed=_f(r[9]) or 0.0,
                             tax_capacity=_f(r[10]), tax_capacity_usage=_f(r[11]), famine=r[12] == "1",
                             incorporating=r[13] == "1", incorporation_progress=_f(r[14]) or 0.0,
-                            can_incorporate=r[15] == "1"))
+                            can_incorporate=r[15] == "1", tax_waste_amount=_f(r[16]),
+                            uncollected_tax_amount=_f(r[17]), taxation_revenue=_f(r[18])))
     if with_buildings:
         for s in out:
             buildings(b, s)
@@ -370,7 +492,9 @@ def buildings(b: Bridge, s: StateRow) -> None:
                 can_privatize=r[9] == "1", subsidized=r[10] == "1", subsidy_cost=_f(r[11]) or 0.0,
                 earnings=_f(r[12]) or 0.0, wages_expense=_f(r[13]) or 0.0,
                 tariffs_paid=_f(r[14]) or 0.0, tolls_paid=_f(r[15]) or 0.0,
-                can_toggle_privatization=r[16] == "1")
+                can_toggle_privatization=r[16] == "1",
+                financials_complete=all(_f(r[i]) is not None for i in (12, 13, 14, 15))
+                and r[10] in ("0", "1") and (r[10] == "0" or _f(r[11]) is not None))
 
 
 def row_built(r: list[str]) -> bool:
@@ -399,8 +523,47 @@ def construction_costs(b: Bridge) -> dict[str, float]:
 
 def interest_groups(b: Bridge) -> list[IGRow]:
     rows = b.rows(IGS, ["InterestGroup.GetNameNoFormatting", "InterestGroup.GetCloutAsFloat|3",
-                        "InterestGroup.IsInGovernment", "InterestGroup.IsMarginal"])
-    return [IGRow(i, plain(r[0]), _f(r[1]) or 0.0, r[2] == "1", r[3] == "1") for i, r in enumerate(rows)]
+                        "InterestGroup.IsInGovernment", "InterestGroup.IsMarginal",
+                        "InterestGroup.GetApprovalValue", "InterestGroup.GetNumRadicals|0",
+                        "InterestGroup.GetNumLoyalists|0"])
+    return [IGRow(i, plain(r[0]), _f(r[1]) or 0.0, r[2] == "1", r[3] == "1",
+                  _f(r[4]), _f(r[5]), _f(r[6])) for i, r in enumerate(rows)]
+
+
+def research_status(b: Bridge, tech: str) -> dict[str, Any]:
+    """1.15.1 tech_tree.gui/interfaces localization: progress and cost are points, not a ratio."""
+    root = f"GetTechnology('{tech}')"
+    values = b.read_many([f"{root}.GetProgress({PLAYER}.Self)|3",
+                          f"{root}.GetCost({PLAYER}.Self)|3",
+                          f"{PLAYER}.GetMinWeeklyTechnologyProgressForTech({root}.Self)|3"])
+    progress, cost, weekly = (_f(v) for v in values)
+    return dict(technology=tech, progress_points=progress, cost_points=cost,
+                progress_ratio=progress / cost if progress is not None and cost is not None and cost > 0 else None,
+                minimum_weekly_progress=weekly)
+
+
+INSTITUTION_FIELDS = ["Institution.GetNameNoFormatting", "Institution.GetInvestmentLevel",
+                      "Institution.GetTargetInvestmentLevel", "Institution.GetMaxLevel",
+                      "Institution.GetGrowthProgress|3", "Institution.GetShrinkProgress|3"]
+
+
+def institution_details(b: Bridge) -> dict[str, InstitutionRow]:
+    """Keep unavailable getters unknown. Level validity is checked in its actual list context."""
+    def level(raw: str | None) -> int | None:
+        value = _f(raw)
+        return int(value) if value is not None and value >= 0 and value.is_integer() else None
+
+    out = {}
+    for i, row in enumerate(b.rows(INSTITUTIONS, INSTITUTION_FIELDS)):
+        name = plain(row[0])
+        levels = b.rows("Institution.AccessInvestmentLevels", ["InstitutionInvestmentLevel.GetLevel",
+                        "IsValid(Institution.StartChangingLevelTo(InstitutionInvestmentLevel.GetLevel))"],
+                        path=[(INSTITUTIONS, i)])
+        complete = bool(levels) and all(level(r[0]) is not None and r[1] in ("0", "1") for r in levels)
+        available = [level(r[0]) for r in levels if r[1] == "1"] if complete else None
+        out[name] = InstitutionRow(name, level(row[1]), level(row[2]), level(row[3]),
+                                   _f(row[4]), _f(row[5]), available)
+    return out
 
 
 LAW_ALTERNATIVES = "Law.GetLawAlternatives"
@@ -429,8 +592,10 @@ def law_options(b: Bridge, current: dict[str, LawRow], targets: list[tuple[str, 
             continue
         path = row.path + [(LAW_ALTERNATIVES, idx)]
         v = b.read_many(CHANCE_FIELDS, path)
-        opt = LawOption(group, law, alts[idx], path, v[0] == "1", plain(v[1] or ""),
-                        _f(v[2]) or 0.0, _f(v[3]) or 0.0, _f(v[4]) or 0.0, _f(v[5]) or 0.0)
+        probabilities = [_f(value) for value in v[2:6]]
+        if len(probabilities) != 4 or any(x is None or not 0 <= x <= 1 for x in probabilities):
+            continue  # unreadable stall chance must never imply certain success
+        opt = LawOption(group, law, alts[idx], path, v[0] == "1", plain(v[1] or ""), *probabilities)
         for n, endorse, oppose in b.rows(IGS, STANCE_FIELDS, path=path):
             opt.stance[plain(n)] = (endorse == "1") - (oppose == "1")
         out.append(opt)
@@ -469,13 +634,63 @@ def trade_policies(b: Bridge) -> dict[str, dict[str, str]]:
     return out
 
 
+GOV_QUEUE = f"{PLAYER_MUT}.AccessGovernmentConstructionQueue"
+PRIVATE_QUEUE = f"{PLAYER_MUT}.AccessPrivateConstructionQueue"
+QUEUE_FIELDS = ["ConstructionQueueElement.GetBuilding.GetBuildingType.GetKey",
+                "ConstructionQueueElement.GetState.GetNameNoFormatting",
+                "ConstructionQueueElement.GetWeeksLeft", "ConstructionQueueElement.IsCurrentlyUnderConstruction",
+                "ConstructionQueueElement.GetBaseConstructionSpeed", "ConstructionQueueElement.GetState.GetID"]
+
+
+def construction_queue(b: Bridge, private: bool = False) -> list[dict[str, Any]]:
+    """Keep stable state identity and missing values for commitment accounting."""
+    rows = b.rows(PRIVATE_QUEUE if private else GOV_QUEUE, QUEUE_FIELDS)
+    out = []
+    for i, row in enumerate(rows):
+        if len(row) != len(QUEUE_FIELDS):
+            raise GameError("建造队列字段不完整，不能核验政府承诺")
+        key, name, weeks, active, points, sid = row
+        state_id = _f(sid)
+        out.append({"index": i, "building": key, "state": plain(name), "weeks_left": weeks,
+                    "under_construction": active == "1" if active in ("0", "1") else None,
+                    "points": _f(points),
+                    "state_id": int(state_id) if state_id is not None and state_id.is_integer() else None})
+    return out
+
+
 def snapshot(b: Bridge, with_buildings: bool = True) -> Snapshot:
     name, c, tax, tech, date = country(b)
-    taxed = {g for g, v in zip(CONSUMPTION_TAX_GOODS,
-                               b.read_many([f"GetGoods('{g}').IsTaxed({PLAYER})"
-                                            for g in CONSUMPTION_TAX_GOODS])) if v == "1"}
+    taxed = consumption_taxes(b)
+    state_rows = states(b, with_buildings)
+    c["tax_waste"], c["tax_waste_source"] = tax_waste_ratio(c.get("tax_waste_amount"), state_rows)
+    institutions = institution_details(b)
     return Snapshot(date=date, name=name, country=c, tax_level=tax, researching=tech, laws=laws(b),
-                    prices=prices(b), states=states(b, with_buildings), igs=interest_groups(b),
-                    institutions=[plain(r[0]) for r in b.rows(INSTITUTIONS, ["Institution.GetNameNoFormatting"])],
+                    prices=prices(b), states=state_rows, igs=interest_groups(b),
+                    institutions=list(institutions), institution_details=institutions,
                     taxed_goods=taxed, trade_policies=trade_policies(b), companies=companies(b),
-                    journal_keys=journal_keys(b))
+                    journal_keys=journal_keys(b),
+                    government_queue=construction_queue(b) if with_buildings else None)
+
+
+def consumption_taxes(b: Bridge) -> set[str] | None:
+    """Observe every good, including services; incomplete reads are not zero taxes."""
+    goods = list(gamedata.get().goods)
+    values = b.read_many([f"GetGoods('{g}').IsTaxed({PLAYER})" for g in goods])
+    if len(values) != len(goods) or any(value not in ("0", "1") for value in values):
+        return None
+    return {good for good, value in zip(goods, values) if value == "1"}
+
+
+def tax_waste_ratio(country_waste: float | None, state_rows: list[StateRow]) -> tuple[float | None, str]:
+    """Latest game exposes tax waste as amounts; derive share on collected-tax basis."""
+    state_waste = [s.tax_waste_amount for s in state_rows]
+    tax_base = [s.taxation_revenue for s in state_rows]
+    if country_waste is None or not state_rows or any(v is None for v in state_waste + tax_base):
+        return None, "unavailable"
+    waste_sum = sum(state_waste)
+    base_sum = sum(tax_base)
+    if abs(waste_sum - country_waste) > max(1.0, abs(country_waste) * 0.01):
+        return None, "unavailable_state_country_mismatch"
+    if base_sum + waste_sum <= 0:
+        return None, "unavailable_nonpositive_tax_base"
+    return waste_sum / (base_sum + waste_sum), "derived_collected_tax_basis"

@@ -1,19 +1,13 @@
-"""法律与政府：按游戏预计的通过率选法律；目标缺支持者时拉一个支持它的在野集团进政府。
+"""按实际检查点概率、集团立场和政府合法性选择立法或改组。
 
-立法规则（wiki Laws，1.13）：每个检查点（约 100 天）结果是推进 / 有利事件 / 受阻 / 辩论之一，
-三次推进生效，三次受阻失败；失败或取消后两年不能再提。基础成功率 = 政府里支持这条法律的集团影响力之和
-（+ 支持的运动 + 君主），受阻来自反对它的非边缘集团。所以：
-- 只推通过率够高的（pass_chance ≥ min_pass），盲试只会把法律锁两年；
-- 推不动的根源常常是政府组成。大清开局政府只有士大夫，几乎所有法律成功率为 0（docs/strategy.md「大清专题」），
-  这时先改组政府：把影响力最大的、支持路线上首个只差支持者的目标的在野集团加进来。
-  只加不减（defines：移出政府会让该集团 25% 支持者激进化），合法性留余量。
-
-路线顺序在 data/strategy.json 的 law_route；概率与各集团态度都是游戏算的（observe.law_options），这里只做选择。
+集团对各项具体法律的支持或反对来自游戏，作为其意识形态偏好的观测。
+联盟分歧只用于比较可行的改组方案，不预测游戏的精确合法性。
 """
 
 from __future__ import annotations
 
 from math import comb
+from dataclasses import replace
 
 from agent.observe import LawOption, Snapshot
 from agent.strategy import config as strategy_config
@@ -42,8 +36,9 @@ def _pcfg(snap: Snapshot) -> dict:
     p = dict(cfg()["politics"])
     p.update(profile(snap).get("politics") or {})
     p["ruler_ig"] = profile(snap).get("ruler_ig", "")
-    p["committed_laws"] = snap.country.get("committed_laws") or ()
-    p["obligated_laws"] = snap.country.get("obligated_laws") or ()
+    records = getattr(snap, "commitments", ())
+    p["committed_laws"] = {r["law"] for r in records if r["status"] == "active"}
+    p["obligated_laws"] = {r["law"] for r in records if r["status"] in ("frozen", "at_risk", "unfulfilled")}
     return p
 
 
@@ -82,7 +77,7 @@ def _chance_ok(opt: LawOption, p: dict, fallback: bool) -> bool:
     """正常门槛是 min_pass；law_min_pass 可对关键法单独降门槛（如农本 30%）；
     兜底法再用 fallback_min_pass。0% 的法永远不推。"""
     chance = pass_chance(opt)
-    if chance <= 0:
+    if chance < .10 or opt.stall >= .70 or opt.success + opt.advance < .025:
         return False
     if chance >= _need(opt, p, False):
         return True
@@ -142,7 +137,7 @@ def commitment_target(snap: Snapshot, options: list[LawOption]) -> LawOption | N
 def candidates(snap: Snapshot, options: list[LawOption], enacting: str | None,
                fallback: bool = False) -> list[Decision]:
     """可推、且通过率达标的路线法律。fallback=True 时，关键法门槛降到 fallback_min_pass。"""
-    if enacting:
+    if enacting or (snap.country.get("legitimacy") is not None and snap.country["legitimacy"] < 25):
         return []
     p = _pcfg(snap)
     out: list[Decision] = []
@@ -158,14 +153,27 @@ def candidates(snap: Snapshot, options: list[LawOption], enacting: str | None,
                             f"{opt.group}：{current.name} → {opt.name}，预计通过率 {chance:.0%}{tag}", chance))
     route = {key: i for i, (_, key) in enumerate(targets(snap))}
     if fallback:
-        # 正常法律先走；兜底法律按 fallback_laws 的顺序（农本主义优先）
-        order = {k: i for i, k in enumerate(p.get("fallback_laws") or ())}
-        out.sort(key=lambda d: (d.score < float(p["min_pass"]),
-                               order.get(d.args["law"], 999) if d.score < float(p["min_pass"])
-                               else route.get(d.args["law"], 999)))
-    else:
-        out.sort(key=lambda d: route.get(d.args["law"], 999))
+        route = {law: i for i, law in enumerate(p.get("fallback_laws", ()))}
+    by_key = {o.key: o for o in options}
+
+    def merit(d):
+        opt = by_key[d.args["law"]]
+        support = sum(ig.clout * opt.stance.get(ig.name, 0) for ig in snap.igs if not ig.marginal)
+        speed = opt.success + .5 * opt.advance
+        return (d.score + .55 * speed - .8 * opt.stall + .3 * support
+                + .65 / (1 + route.get(opt.key, 99)) + .25 * (opt.key in p["committed_laws"]))
+    out.sort(key=merit, reverse=True)
     return out
+
+
+def coalition_fit(ig, government, options):
+    """Clout-weighted agreement on the observed reform agenda. Neutral votes add no evidence."""
+    weight = sum(member.clout for member in government) * len(options)
+    if not weight:
+        return 0.
+    votes = sum(member.clout * opt.stance.get(member.name, 0) * opt.stance.get(ig.name, 0)
+                for opt in options for member in government)
+    return votes / weight
 
 
 def reform(snap: Snapshot, options: list[LawOption], enacting: str | None,
@@ -204,11 +212,16 @@ def reform(snap: Snapshot, options: list[LawOption], enacting: str | None,
             continue
         backers = [ig for ig in snap.igs if not ig.in_gov and not ig.marginal
                    and ig.clout >= p["min_clout_to_add"] and opt.stance.get(ig.name, 0) > 0]
-        if not backers:
+        viable = [ig for ig in backers if opt.stall < .7 and
+                  pass_chance(replace(opt, success=opt.success + ig.clout)) >= .15]
+        if not viable:
             continue
-        best = max(backers, key=lambda ig: ig.clout)
+        def value(ig):
+            return ig.clout * (1 + .02 * (ig.approval or 0) + .35 * coalition_fit(ig, gov, options))
+
+        best = max(viable, key=value)
         members = sorted(ig.index for ig in gov) + [best.index]
         return Decision("reform_government", {"members": members, "add": best.name},
                         f"{opt.name} 缺支持（推进 {opt.success + opt.advance:.0%} / 受阻 {opt.stall:.0%}），"
-                        f"拉{best.name}（影响力 {best.clout:.0%}）进政府", best.clout)
+                        f"邀请{best.name}入阁，影响力 {best.clout:.0%}，议程一致度 {coalition_fit(best, gov, options):.0%}", value(best))
     return None
