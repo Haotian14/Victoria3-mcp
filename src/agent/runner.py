@@ -56,7 +56,7 @@ def law_vanished(prev: str | None, snap: observe.Snapshot) -> bool:
 
 def advise(b: Bridge, mem: Memory | None = None):
     memory = mem or Memory()
-    world = perception.capture(b)
+    world = perception.capture(b, pm_offset=memory.pm_offset)
     if memory.last_step_date == str(world.date) and memory.last_step_result:
         return world, planner.ExecutionPlan(interrupt="already_executed")
     validate(world)

@@ -1,5 +1,5 @@
 {
- "game_version": "1.15.1",
+ "game_version": "1.15.3",
  "laws": {
   "law_affirmative_action": {
    "disallowing_laws": [],
@@ -351,7 +351,7 @@
     "en": "Corporatized Unions",
     "zh": "法团化工会"
    },
-   "progressiveness": 25,
+   "progressiveness": 30,
    "techs": [
     "corporatism"
    ]
@@ -509,7 +509,7 @@
     "en": "Factory Councils",
     "zh": "工厂委员会"
    },
-   "progressiveness": 75,
+   "progressiveness": 125,
    "techs": [
     "socialism"
    ]
@@ -589,7 +589,7 @@
     "en": "Guild System",
     "zh": "行会制度"
    },
-   "progressiveness": -50,
+   "progressiveness": -24,
    "techs": []
   },
   "law_hereditary_bureaucrats": {

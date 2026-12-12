@@ -29,8 +29,7 @@ def legislation(gd, w, f, stall, blocked):
         yield intent(gd, w, reform, "改组", 220, key="reform", conflicts=("legislation",))
     if f.enacting:
         progress = w.country["law_enactment"]
-        if ((progress.get("setbacks") or 0) >= 2 and (progress.get("stall") or 0) > .65
-                and progress.get("success") is not None and progress["success"] < .03):
+        if politics.should_stop(progress):
             yield intent(gd, w, Decision("stop_enacting", dict(law=f.enacting), "连续受阻，成功率极低"),
                          "法律", 225, conflicts=("legislation",))
         return
@@ -56,13 +55,12 @@ def legislation(gd, w, f, stall, blocked):
     if not target or any(r["law"] == target.key or r["status"] == "pending" for r in w.commitments):
         return
     spec = profile(w)["diplomacy"]["law_commitment"]
-    projected = politics.pass_chance(replace(target, success=target.success + .05))
+    projected = politics.pass_chance(target)
     for partner in spec["partners"]:
         d = Decision("law_commitment", dict(partner=partner, law=target.key, days=spec["binding_days"]),
                      f"预计承诺后通过率 {projected:.0%}")
         yield intent(gd, w, d, "条约", 180, key=f"commit:{partner}:{target.key}",
                      conflicts=("legislation", "treaty"), cost=Cost(weekly=spec["max_weekly_transfer"]),
-                     blocked="承诺后仍高风险" if projected < .20 or target.stall >= .55 else "",
                      checks=("no_existing_commitment", "acceptable_transfer"))
 
 
@@ -114,11 +112,11 @@ def policies(gd, w, f, memory, blocked, urgent):
         ("公司", 25, companies.candidates(w)),
         ("消费税", 60, consumption.candidates(w, facts=f)),
         ("贸易", 50, trade.candidates(w)),
+        ("生产", 280, production.construction_pm_candidates(gd, w, w.researched)),
         ("生产", 35, production.candidates(gd, w, w.researched, memory.pm_offset, f)
          + production.logging_candidates(gd, w, w.researched)
          + production.university_candidates(gd, w, w.researched)
-         + production.financial_candidates(gd, w, w.researched)
-         + production.construction_pm_candidates(gd, w, w.researched)),
+         + production.financial_candidates(gd, w, w.researched)),
     ):
         for d in actions:
             yield intent(gd, w, d, category, priority)
@@ -130,9 +128,9 @@ def policies(gd, w, f, memory, blocked, urgent):
         if d.args["building"] == construction.SECTOR and project.cost.points:
             levels = ceil(HORIZON * min(f.government_capacity, f.project_speed) / project.cost.points)
             prior = project
-            for n in range(2, levels + 1):
+            for n in range(2, levels + f.queue_buffer + 1):
                 prior = replace(project, key=f"{project.key}:{n}", requires=(prior.key,),
-                                priority=project.priority / n)
+                                priority=project.priority / (1 + .03 * (n - 1) if f.queue_buffer else n))
                 yield prior
 
 

@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from agent.observe import WorldSnapshot, plain_data
 from agent.strategy import budget, institutions, project_costs, subsidies
 from agent.strategy.config import Decision, profile
+from agent.strategy.construction import SECTOR, UNIVERSITY
 from agent.strategy.facts import DerivedFacts, amount, material_rate
 
 HORIZON = 5  # weeks until next monthly refill, rounded up
@@ -78,16 +79,18 @@ class ExecutionPlan:
 
 
 def schedule(work, capacity, speed):
-    """FIFO. A project consumes up to speed points only while active."""
+    """Return active weekly usage and the number still waiting after the refill window."""
     used = [0.] * HORIZON
-    for remaining in work:
+    for i, remaining in enumerate(work):
+        if min(used) >= capacity - .001:
+            return used, len(work) - i
         for week in range(HORIZON):
             points = min(remaining, speed, max(0, capacity - used[week]))
             used[week] += points
             remaining -= points
             if remaining <= 0:
                 break
-    return used
+    return used, 0
 
 
 def queue_identity(row, snap):
@@ -139,7 +142,10 @@ class Ledger:
                 except (KeyError, TypeError, ValueError):
                     pass
             self.work.append(remaining)
-        self.usage = schedule(self.work, facts.government_capacity, facts.project_speed)
+        self.usage, self.waiting = schedule(self.work, facts.government_capacity, facts.project_speed)
+
+    def full(self):
+        return min(self.usage) >= self.facts.government_capacity - .001 and self.waiting >= self.facts.queue_buffer
 
     def material(self, usage):
         return max(0, max(usage) * self.facts.unit_cost - self.billed)
@@ -161,9 +167,6 @@ class Ledger:
             return "unknown_cost", "资源报价缺失或无效"
         if item.kind == "build" and not cost.points:
             return "unknown_cost", "缺少建造点报价"
-        if item.kind == "build" and item.args.get("building") == "building_construction_sector":
-            if cost.weekly > (c.get("balance") or 0) - f.pending_weekly - self.upkeep - self.spent.weekly:
-                return "maintenance", "持续盈余不足以扩容"
         reason = budget.action_block(snap, d, f.unity)
         if reason:
             return "guard", reason
@@ -188,11 +191,11 @@ class Ledger:
                 total.bureaucracy + f.pending_bureaucracy + buffer > (w.country.get("bureaucracy") or 0)
                 or cost.bureaucracy + buffer > (c.get("bureaucracy") or 0)):
             return "bureaucracy", "扣除在途机构和缓冲后官僚不足"
-        usage = self.usage
+        usage, waiting = self.usage, self.waiting
         if cost.points:
-            usage = schedule(self.work + [cost.points], f.government_capacity, f.project_speed)
-            if sum(usage) <= sum(self.usage) + .001:
-                return "queue", "下次补队前没有可用建造点"
+            usage, waiting = schedule(self.work + [cost.points], f.government_capacity, f.project_speed)
+            if waiting and (item.kind != "build" or waiting > f.queue_buffer):
+                return "queue", "活跃窗口及后续队列已满"
         incremental = f.pending_weekly + self.upkeep + self.material(usage) + total.weekly
         if live is not None and (cost.points or cost.weekly or cost.cash):
             if any(k in c and (not amount(c[k]) or c[k] < 0) for k in (
@@ -211,6 +214,9 @@ class Ledger:
         if cost.points or cost.weekly or cost.cash or d.kind == "resume":
             if self.error:
                 return "observation", self.error
+            expanding = item.kind in ("build", "set_pm") and item.args.get("building") == SECTOR
+            if (expanding or (cost.points and waiting)) and incremental > (c.get("balance") or 0):
+                return "maintenance", "持续盈余不足以扩容或提前排队"
             if not budget.can_spend(snap, total.cash, incremental):
                 return "runway", f"新增责任 {incremental:,.0f}/周超出国库安全跑道"
         if d.kind == "subsidy" and item.args["on"]:
@@ -218,7 +224,7 @@ class Ledger:
             self.subsidy += cost.weekly
         if cost.points:
             self.work.append(cost.points)
-        self.spent, self.usage = total, usage
+        self.spent, self.usage, self.waiting = total, usage, waiting
         self.committed.add(item.key)
         self.conflicts.update(item.conflicts)
         self.entries.append(dict(id=item.key, reserved=asdict(cost), cumulative_weekly=incremental))
@@ -237,6 +243,7 @@ class Ledger:
                     construction=dict(capacity=f.government_capacity, private=f.private_points,
                                       active=sum(r.get("under_construction") is True for r in queue),
                                       waiting=sum(r.get("under_construction") is False for r in queue),
+                                      waiting_after_window=self.waiting, wait_limit=f.queue_buffer,
                                       government_by_week=self.usage, unit_cost=f.unit_cost,
                                       billed=self.billed, incremental_material=self.material(self.usage),
                                       queued_upkeep=self.upkeep, error=self.error))
@@ -246,21 +253,27 @@ def coordinate(gd, world, facts, candidates, blocked=None):
     plan = ExecutionPlan(facts=facts)
     ledger = Ledger(gd, world, facts)
     pending = list(candidates)
-    selected = Counter()
+    selected = Counter(r.get("building") for r in world.government_queue or ())
+    university_limit = selected[UNIVERSITY] + profile(world).get("universities", {}).get("max_per_month", 2)
+    if facts.innovation_gap is not None:
+        university_limit = min(university_limit, facts.innovation_gap)
     cooldown = blocked or {}
 
     def priority(i):
         if i.kind != "build":
             return i.priority
         # Diminishing marginal return after actual admission, never calendar rotation.
-        return i.priority / (1 + .55 * selected[i.args["building"]] + .25 * selected[i.args.get("goal")])
+        key = i.args["building"]
+        if key == SECTOR and facts.queue_buffer:
+            return i.priority / (1 + .15 * selected[key])
+        return i.priority / (1 + .55 * selected[key] + .25 * selected[i.args.get("goal")])
 
     seen = set()
     while pending:
-        if all(u >= facts.government_capacity - .001 for u in ledger.usage):
+        if ledger.full():
             # Avoid repeatedly rescoring hundreds of state alternatives after saturation.
             full = [i for i in pending if i.kind == "build"]
-            plan.rejected.extend(Rejection(i, "queue", "下次补队前施工能力已分完") for i in full)
+            plan.rejected.extend(Rejection(i, "queue", "活跃窗口及后续队列已满") for i in full)
             seen.update(i.key for i in full)
             pending = [i for i in pending if i.kind != "build"]
             if not pending:
@@ -276,6 +289,8 @@ def coordinate(gd, world, facts, candidates, blocked=None):
             reason = "fiscal_stop", facts.treasury.hazard
         elif cooldown.get(item.key, -1) > facts.month:
             reason = "cooldown", f"冷却至游戏月 {cooldown[item.key]}"
+        elif item.kind == "build" and item.args["building"] == UNIVERSITY and selected[UNIVERSITY] >= university_limit:
+            reason = "innovation", "已覆盖创新缺口或达到本月大学上限"
         else:
             reason = ledger.admit(item)
         if reason:

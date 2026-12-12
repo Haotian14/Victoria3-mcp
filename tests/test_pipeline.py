@@ -51,7 +51,7 @@ def test_preview_matches_actual_dispatch_and_does_not_change_memory(monkeypatch)
               proposals=[dict(name="和平", actor="abc", kind="treaty")],
               diplomacy={"RUS":[dict(action="increase_relations",valid=True)]})
     live(monkeypatch,s)
-    monkeypatch.setattr(runner.perception,"capture",lambda _: w)
+    monkeypatch.setattr(runner.perception,"capture",lambda _, **kw: w)
     mem = runner.Memory()
     original = asdict(mem)
     sent = []
@@ -77,7 +77,7 @@ def test_event_invalidates_first_plan_and_new_cash_controls_replan(monkeypatch):
                  options=[dict(option=0, text="支付 £100", enabled=True)])
     w = world(s, events=[event])
     live(monkeypatch,s)
-    monkeypatch.setattr(runner.perception,"capture",lambda _: w if s.country["balance"] > 0 else world(s))
+    monkeypatch.setattr(runner.perception,"capture",lambda _, **kw: w if s.country["balance"] > 0 else world(s))
     def send(a,item,*args):
         if item.kind == "event":
             s.country.update(money=1200000,balance=-40000)
@@ -184,7 +184,7 @@ def test_drift_before_first_action_replaces_the_batch(monkeypatch):
     s.country.update(money=1200000, balance=-40000)
     live(monkeypatch, s)
     worlds = iter([stale, world(s)])
-    monkeypatch.setattr(runner.perception, "capture", lambda _: next(worlds))
+    monkeypatch.setattr(runner.perception, "capture", lambda _, **kw: next(worlds))
     sent = []
     monkeypatch.setattr(executor, "send", lambda a, i, *_: sent.append(i.kind) or ActionResult(True, i.kind))
     result = runner.step(None, runner.Memory())
@@ -195,7 +195,7 @@ def test_drift_before_first_action_replaces_the_batch(monkeypatch):
 
 def test_missing_finance_stops_both_preview_and_execution(monkeypatch):
     w = world(populated(credit_max=None))
-    monkeypatch.setattr(runner.perception, "capture", lambda _: w)
+    monkeypatch.setattr(runner.perception, "capture", lambda _, **kw: w)
     for entry in (runner.advise, runner.step):
         with pytest.raises(runner.FiscalStop, match="credit_max"):
             entry(None, runner.Memory())

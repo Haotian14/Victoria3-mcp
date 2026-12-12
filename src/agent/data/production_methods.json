@@ -1,5 +1,5 @@
 {
- "game_version": "1.15.1",
+ "game_version": "1.15.3",
  "production_methods": {
   "automatic_irrigation_building_banana_plantation": {
    "disallowing_laws": [],
@@ -5643,8 +5643,8 @@
     "shopkeepers": 200
    },
    "inputs": {
-    "copper": 3,
-    "glass": 7,
+    "copper": 5,
+    "glass": 5,
     "sugar": 25
    },
    "name": {
@@ -5652,8 +5652,8 @@
     "zh": "连续式蒸馏器"
    },
    "outputs": {
-    "groceries": -40,
-    "liquor": 100
+    "groceries": -20,
+    "liquor": 75
    },
    "techs": [
     "fractional_distillation"
@@ -5884,8 +5884,7 @@
     "shopkeepers": 100
    },
    "inputs": {
-    "copper": 1,
-    "glass": 4,
+    "glass": 5,
     "sugar": 25
    },
    "name": {
@@ -5893,8 +5892,8 @@
     "zh": "罐式蒸馏器"
    },
    "outputs": {
-    "groceries": -25,
-    "liquor": 60
+    "groceries": -15,
+    "liquor": 50
    },
    "techs": [
     "distillation"

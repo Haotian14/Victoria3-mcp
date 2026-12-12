@@ -1,14 +1,14 @@
 """Read-only bridge adapter for a consistent policy epoch."""
-from agent import observe
+from agent import gamedata, observe
 from agent.actions import Actions
 from agent.bridge import PLAYER, GameError
 from agent.game import Clock
-from agent.strategy import config, diplomacy, politics
+from agent.strategy import config, decrees, diplomacy, politics, production
 from agent.strategy.facts import fragile_points
 from agent.treaties import LawCommitments
 
 
-def capture(b, *, urgent=False):
+def capture(b, *, urgent=False, pm_offset=0):
     a = Actions(b)
     if urgent:
         name, c, tax, tech, date = observe.country(b)
@@ -25,6 +25,18 @@ def capture(b, *, urgent=False):
     if dp.get("law_commitment"):
         extra["commitments"] = LawCommitments(b).records()
     if not urgent:
+        # Only read the rotating industry sample and buildings with dedicated policies.
+        sample = {(s.id, key) for s, key, _ in production.scan_rows(gamedata.get(), dto, pm_offset)}
+        special = {production.SECTOR, production.UNIVERSITY, production.FINANCIAL}
+        if spec.get("logging"):
+            special.add(production.LOGGING)
+        targets = {d.args["state"] for d in decrees.candidates(dto)}
+        for s in dto.states:
+            if s.id in targets:
+                s.decrees = tuple(a._decrees(s.path))
+            for key, row in s.buildings.items():
+                if row.levels and (key in special or (s.id, key) in sample):
+                    row.current_pms = tuple(a._pms(row.path))
         journal = a.journal()
         targets = politics.targets(dto) + [tuple(x) for x in config.fallback_route(dto)]
         route = politics.guard_fragile_unity(list(dict.fromkeys(targets)), fragile_points(journal))

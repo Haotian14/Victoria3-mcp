@@ -11,7 +11,7 @@ from agent.strategy import allocation, budget, construction, plan
 from agent.strategy.config import Decision
 from agent.strategy.allocation import Candidate, Cost, coordinate, Ledger
 from agent.strategy.facts import derive
-from pipeline_support import world as freeze
+from pipeline_support import prepare, world as freeze
 from test_strategy import _row, _snap
 
 
@@ -86,6 +86,28 @@ def test_waiting_projects_never_multiply_weekly_materials():
     assert report["incremental_material"] == 1250
     s.government_queue.append(dict(state_id=1, building=construction.ADMIN, under_construction=False))
     assert allocate(s).ledger["construction"]["queued_upkeep"] > 0
+
+
+def test_surplus_backs_expansion_iron_and_innovation_beyond_active_window():
+    s = world(construction=25, construction_used=25, construction_goods=25000,
+              government_construction_goods=25000, government_construction_used=25,
+              balance=100000, innovation=50, innovation_cap=75)
+    s.tax_level = "Low"
+    s.prices = {"iron": dict(price=48, base=40, buy=200, sell=160)}
+    sector, uni, mine = construction.SECTOR, construction.UNIVERSITY, "building_iron_mine"
+    s.states[0].buildings = {sector: _row(sector, 6), uni: _row(uni), mine: _row(mine)}
+    s.states[0].buildings[sector].current_pms = ("pm_wooden_buildings",)
+    p = prepare(s, researched={"urban_planning", "academia", "shaft_mining"})
+    jobs = [i.args["building"] for i in p.approved if i.kind == "build"]
+    assert jobs.count(sector) >= 2 and uni in jobs and mine in jobs
+    assert any(i.kind == "set_pm" and i.args["pm"] == "pm_iron_frame_buildings" for i in p.approved)
+    report = p.ledger["construction"]
+    assert 0 < report["waiting_after_window"] <= report["wait_limit"]
+    assert report["incremental_material"] == 1250 and p.ledger["projected_balance"] > 0
+    s.country["balance"] = 1000
+    p = prepare(s, researched={"urban_planning"})
+    assert not any(i.kind == "set_pm" or i.args.get("building") == sector for i in p.approved)
+    assert p.ledger["construction"]["wait_limit"] == 0
 
 
 @pytest.mark.parametrize("change", [

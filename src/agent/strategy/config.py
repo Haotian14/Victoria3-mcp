@@ -42,7 +42,8 @@ def law_route(snap: Any) -> list[list[str]]:
 def fallback_route(snap: Any) -> list[list[str]]:
     """兜底法律也必须出现在 law_options 的过滤列表里，否则 observe 根本读不到它们。"""
     spec = profile(snap).get("politics") or {}
-    return [list(x) for x in (spec.get("fallback_route") or [])]
+    return [[group, key] for group, key in spec.get("fallback_route", ())
+            if key != "law_agrarianism" or (group in snap.laws and snap.laws[group].key == "law_traditionalism")]
 
 
 @dataclass

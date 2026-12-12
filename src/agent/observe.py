@@ -138,6 +138,7 @@ class BuildingRow(_Row):
     tariffs_paid: float = 0.0
     tolls_paid: float = 0.0
     financials_complete: bool = True  # live incomplete cash-flow reads cannot authorize new liabilities
+    current_pms: tuple[str, ...] = ()
 
     @property
     def profit(self) -> float:
@@ -168,6 +169,7 @@ class StateRow(_Row):
     uncollected_tax_amount: float | None = None
     taxation_revenue: float | None = None
     buildings: dict[str, BuildingRow] = field(default_factory=dict)
+    decrees: tuple[str, ...] = ()
 
     @property
     def labor(self) -> float:

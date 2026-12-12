@@ -23,10 +23,18 @@ def intent(gd, w, d, category, priority, *, key=None, cost=None, conflicts=(), r
         key = f"pm:{x['state']}:{x['building']}"
         if x["building"] in (construction.SECTOR, construction.UNIVERSITY, construction.ADMIN):
             row = w.state(x["state"]).buildings[x["building"]]
-            inputs = gd.pms[x["pm"]]["inputs"]
-            cost = Cost(weekly=row.levels * sum(max(0, q) * (w.prices.get(g, {}).get("price")
-                                                           or gd.goods[g]["cost"]) for g, q in inputs.items()))
+            def bill(pm):
+                return row.levels * sum(max(0, q) * (w.prices.get(g, {}).get("price") or gd.goods[g]["cost"])
+                                        for g, q in gd.pms[pm]["inputs"].items())
+            weekly = bill(x["pm"])
             source = "目标生产方式全栋投入估计"
+            if x["building"] == construction.SECTOR and w.country.get("construction_goods"):
+                frames = gd.pmgs[gd.buildings[construction.SECTOR]["pmgs"][0]]["pms"]
+                current = next((pm for pm in row.current_pms if pm in frames), None)
+                if current:
+                    weekly = max(0, weekly - bill(current))
+                    source = "建造框架全栋材料差额"
+            cost = Cost(weekly=weekly)
     elif k == "set_tax":
         steps = TAX_LEVELS.index(w.tax_level) - TAX_LEVELS.index(x["level"])
         cost = Cost(weekly=max(0, steps) * .12 * (w.country.get("income") or 0))

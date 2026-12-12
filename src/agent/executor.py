@@ -177,8 +177,10 @@ def refresh(b, world, item):
                 or any(getattr(old, field) != getattr(options[0], field)
                        for field in ("valid", "success", "stall", "advance", "stance"))):
             raise ValueError("立法可行性已变化")
-    if k == "stop_enacting" and (country.get("law_enactment") or {}).get("law") != x["law"]:
-        raise ValueError("当前立法已改变")
+    if k == "stop_enacting":
+        progress = country.get("law_enactment") or {}
+        if progress.get("law") != x["law"] or not politics.should_stop(progress):
+            raise ValueError("当前立法或止损条件已改变")
     if k == "reform_government":
         igs = observe.interest_groups(b)
         indices = [ig.index for ig in igs if ig.name in x["names"]]

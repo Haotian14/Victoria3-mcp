@@ -16,10 +16,8 @@ from agent.observe import Snapshot
 from agent.strategy import economy
 from agent.strategy.facts import ESSENTIALS
 from agent.strategy.config import Decision, cfg, profile
-from agent.strategy.construction import SECTOR, _prices, _wage_rates
+from agent.strategy.construction import FINANCIAL, SECTOR, UNIVERSITY, _prices, _wage_rates
 
-UNIVERSITY = "building_university"
-FINANCIAL = "building_financial_district"
 FINANCIAL_PRIVATE = "pm_financial_district_privately_owned"
 # 1.13 调研里 PM 错配最严重、收益最大的行业：每月优先扫，不让庄园/生存农场挤掉
 PM_PRIORITY = ("building_paper_mill", "building_furniture_manufactory", "building_livestock_ranch",
@@ -55,14 +53,8 @@ def _price_ratio(prices: dict[str, float], base: dict[str, float], good: str) ->
     return prices.get(good, 0.0) / base[good] if base.get(good) else 999.0
 
 
-def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int = 0, facts=None) -> list[Decision]:
-    prices = _prices(gd, snap)
-    base = gd.base_prices()
-    jobs = labor_surplus(snap)
-    laws = {l.key for l in snap.laws.values() if l.key}
-    wages, wage_all = _wage_rates(snap)
-    mix = cfg()["construction"]["wage_mix"]
-    no_supply = {g for g, p in snap.prices.items() if not p.get("sell")}
+def scan_rows(gd, snap, offset):
+    """采集与候选共用同一批轮转建筑。"""
     skip = set(cfg()["skip_buildings"])
 
     owned = [(s, key, row) for s in snap.states for key, row in s.buildings.items()
@@ -85,9 +77,20 @@ def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int =
     owned = priority[:priority_quota] + rest[:ordinary_quota]
     if len(owned) < MAX_PER_MONTH:
         owned += priority[priority_quota:priority_quota + MAX_PER_MONTH - len(owned)]
+    return owned
+
+
+def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int = 0, facts=None) -> list[Decision]:
+    prices = _prices(gd, snap)
+    base = gd.base_prices()
+    jobs = labor_surplus(snap)
+    laws = {l.key for l in snap.laws.values() if l.key}
+    wages, wage_all = _wage_rates(snap)
+    mix = cfg()["construction"]["wage_mix"]
+    no_supply = {g for g, p in snap.prices.items() if not p.get("sell")}
 
     out: list[Decision] = []
-    for s, key, row in owned[:MAX_PER_MONTH]:
+    for s, key, row in scan_rows(gd, snap, offset):
         wage = wages.get(s.id, wage_all) * mix / 10000.0
         for pmg in gd.buildings[key]["pmgs"]:
             options = [pm for pm in (gd.pmgs.get(pmg) or {}).get("pms", [])
@@ -115,6 +118,8 @@ def candidates(gd: GameData, snap: Snapshot, researched: set[str], offset: int =
             ranked = sorted(options, key=utility, reverse=True)
             best = economy.pm_profit(gd, ranked[0], prices, wage)
             ok = [pm for pm in ranked if utility(pm) >= utility(ranked[0]) - abs(utility(ranked[0])) * SWITCH_MARGIN]
+            if not set(ok).isdisjoint(row.current_pms):
+                continue
             out.append(Decision("set_pm", {"state": s.id, "building": key, "pm": ranked[0], "acceptable": ok},
                                 f"{s.name} {pmg}：每级周利润 {best:,.0f}"))
     return out
@@ -146,7 +151,7 @@ def logging_candidates(gd: GameData, snap: Snapshot, researched: set[str]) -> li
     desired: list[Decision] = []
     for i, (s, row) in enumerate(rows):
         target = hard if i < n else soft
-        if not economy.pm_unlocked(gd, target, researched, laws):
+        if target in row.current_pms or not economy.pm_unlocked(gd, target, researched, laws):
             continue
         desired.append(Decision(
             "set_pm", {"state": s.id, "building": LOGGING, "pm": target, "acceptable": [target]},
@@ -154,39 +159,44 @@ def logging_candidates(gd: GameData, snap: Snapshot, researched: set[str]) -> li
             f"（{row.levels} 级；硬木/软木价格比 {ratio:.2f}）"))
     if not desired:
         return []
-    # 建筑行的当前 PM 不在快照里：按月轮转，保证软木州也能轮到，Actions 对已达标 PM 会跳过
+    # 只轮转仍需调整的州。
     per = max(1, int(spec.get("max_per_month", 3)))
     start = (snap.date.month * per) % len(desired)
     return (desired[start:] + desired[:start])[:per]
 
 
 def construction_pm_candidates(gd: GameData, snap: Snapshot, researched: set[str]) -> list[Decision]:
-    """建造部门 PM：铁价 ≤75% 基准切铁框架；钢价 ≤基准且科技已研切钢框架。
-    这部分不能走普通利润模型（建造部门不产商品），必须单独判断。"""
-    spec = (cfg().get("construction") or {}).get("construction_pm") or {}
-    iron, steel = spec.get("iron"), spec.get("steel")
-    if not iron or not steel:
-        return []
+    """按实价优先选钢框架，其次铁框架。只升级，协调器逐州核算新增材料费。"""
+    spec = cfg()["construction"]["construction_pm"]
     base = gd.base_prices()
-    prices = _prices(gd, snap)
     laws = {l.key for l in snap.laws.values() if l.key}
-    target = ""
-    iron_ratio = float(spec.get("iron_price_ratio", 0.75))
-    if (economy.pm_unlocked(gd, steel, researched, laws)
-            and _price_ratio(prices, base, "steel") <= float(spec.get("steel_price_ratio", 1.0))):
-        target = steel
-    elif (economy.pm_unlocked(gd, iron, researched, laws)
-            and _price_ratio(prices, base, "iron") <= iron_ratio):
-        target = iron
-    if not target:
+    for good in ("steel", "iron"):
+        market = snap.prices.get(good, {})
+        price = market.get("price") or 0
+        target = spec[good]
+        if (0 < price <= (market.get("base") or base[good]) * spec[good + "_price_ratio"]
+                and economy.pm_unlocked(gd, target, researched, laws)
+                and all(snap.prices.get(g, {}).get("sell") != 0 for g in gd.pms[target]["inputs"])):
+            break
+    else:
         return []
-    rows = [(s, s.buildings[SECTOR]) for s in snap.states
-            if SECTOR in s.buildings and s.buildings[SECTOR].levels > 0]
-    rows.sort(key=lambda t: -t[1].levels)
+    frames = gd.pmgs[gd.buildings[SECTOR]["pmgs"][0]]["pms"]
+    acceptable = frames[frames.index(target):]
+    rows = [(s, row) for s in snap.states if (row := s.buildings.get(SECTOR)) and row.levels > 0
+            and set(acceptable).isdisjoint(row.current_pms)]
+    rows.sort(key=lambda t: t[1].levels)
     name = gd.pms[target]["name"].get("zh", target)
-    return [Decision("set_pm", {"state": s.id, "building": SECTOR, "pm": target, "acceptable": [target]},
-                     f"{s.name} 建造部门 → {name}（铁/钢价格已达标）")
-            for s, _ in rows[:int(spec.get("max_per_month", 4))]]
+    # A PM applies to the whole state. Start with the smallest, then wait for
+    # a fresh price if further conversions would absorb over 1/4 of sell orders.
+    supply = market.get("sell")
+    demand, out = 0, []
+    for s, row in rows[:spec["max_per_month"]]:
+        demand += row.levels * gd.pms[target]["inputs"][good]
+        if out and supply and demand > supply / 4:
+            break
+        out.append(Decision("set_pm", {"state": s.id, "building": SECTOR, "pm": target, "acceptable": acceptable},
+                            f"{s.name} 建造部门 → {name}（{good} 市价 {price:.2f}）"))
+    return out
 
 
 def financial_candidates(gd: GameData, snap: Snapshot, researched: set[str]) -> list[Decision]:
@@ -197,7 +207,7 @@ def financial_candidates(gd: GameData, snap: Snapshot, researched: set[str]) -> 
     out: list[Decision] = []
     for s in snap.states:
         row = s.buildings.get(FINANCIAL)
-        if row is None or row.levels <= 0:
+        if row is None or row.levels <= 0 or FINANCIAL_PRIVATE in row.current_pms:
             continue
         out.append(Decision("set_pm", {"state": s.id, "building": FINANCIAL, "pm": FINANCIAL_PRIVATE,
                                        "acceptable": [FINANCIAL_PRIVATE]},
@@ -221,6 +231,8 @@ def university_candidates(gd: GameData, snap: Snapshot, researched: set[str]) ->
         if not unlocked:
             continue
         best = unlocked[-1]
+        if best in row.current_pms:
+            continue
         out.append(Decision("set_pm", {"state": s.id, "building": UNIVERSITY, "pm": best, "acceptable": [best]},
                             f"{s.name} 大学 → {gd.pms[best]['name'].get('zh', best)}（创新更高）"))
     return out[:8]

@@ -85,6 +85,15 @@ def candidates(gd, snap, researched, costs, facts=None):
     gap -= queued_uni
     flow = max(0, facts.treasury.balance - facts.pending_weekly)
     expansion = flow / max(1, c.get("income") or 0)
+    room = min(1, facts.expansion_room)
+    iron_frame = spec["construction_pm"]["iron"]
+    # Price the next wave of frame conversions against current iron supply.
+    wooden = sum(row.levels for s in snap.states if (row := s.buildings.get(SECTOR))
+                 and "pm_wooden_buildings" in row.current_pms)
+    iron_demand = 0
+    if wooden and economy.pm_unlocked(gd, iron_frame, researched, laws):
+        extra = wooden * gd.pms[iron_frame]["inputs"]["iron"]
+        iron_demand = min(1, extra / max(1, snap.prices.get("iron", {}).get("sell") or 0))
     cache, result = {}, []
     for s in snap.states:
         labor = s.labor
@@ -98,19 +107,20 @@ def candidates(gd, snap, researched, costs, facts=None):
                 continue
             goal, utility = "", 0
             if key == SECTOR:
-                if not s.incorporated or access or inputs > .65 or flow <= 0:
+                if not s.incorporated or access or inputs > .65 + .2 * room or flow <= 0:
                     continue
                 goal = "扩容"
                 # Extra capacity has higher marginal value where existing
                 # throughput is small relative to sustained free cash flow.
                 leverage = flow / max(1, facts.government_capacity * facts.unit_cost)
-                utility = (60 + min(65, expansion * 250) + min(150, 250 * leverage)) / (1 + inputs)
+                utility = (60 + min(65, expansion * 250) + min(150, 250 * leverage)) / (1 + inputs * (1 - .6 * room))
             elif key == ADMIN and s.incorporated:
                 if deficit or tax_gap:
                     goal = "行政"
                     utility = 35 + min(80, deficit / 12) + min(55, tax_gap / 8)
             elif key == UNIVERSITY and s.incorporated and gap > 0 and labor >= 500:
-                goal, utility = "创新", 45 + min(40, gap * 2)
+                goal = "创新"
+                utility = 45 + min(40, gap * 2) + room * min(95, gap * 5) / (1 + queued_uni)
             elif key in (RAILWAY, PORT) and access:
                 goal, utility = "接入", 130 + min(60, max(0, infra)) + 30 * s.isolated
             elif key in (TRADE_CENTER, FINANCIAL, PORT):
@@ -139,7 +149,11 @@ def candidates(gd, snap, researched, costs, facts=None):
                     if g in ESSENTIALS:
                         needs.append((pressure * (165 if facts.distress else 105) + 18 * facts.distress, "民生 " + g))
                     if g in MATERIALS or g in ("paper", "coal", "steel"):
-                        needs.append((pressure * 115, "原料 " + g))
+                        # Anticipate frame demand before the first observed shortage.
+                        relief = pressure * 115
+                        if g in ("iron", "tools", "wood"):
+                            relief += room * (65 + 110 * pressure)
+                        needs.append((relief, "原料 " + g))
                 if needs:
                     relief, reason = max(needs)
                     if relief:
@@ -148,6 +162,10 @@ def candidates(gd, snap, researched, costs, facts=None):
                 if s.famine and set(econ.outputs) & {"grain", "fish", "meat", "groceries"}:
                     goal, utility = "饥荒", utility + 180
                 utility /= 1 + max((facts.shortages.get(g, 0) for g in econ.inputs), default=0)
+                # Tool shortages also depress mine profits. Keep future iron
+                # demand separate so the two industries cannot starve each other.
+                if econ.outputs.get("iron", 0) > 0 and 180 * iron_demand > utility:
+                    goal, utility = "原料 iron", 180 * iron_demand
                 if not s.incorporated:
                     utility *= .65
                 if row.levels and row.employment is not None and row.employment < .6:

@@ -15,6 +15,7 @@ from agent.strategy.config import Decision, cfg, profile
 
 PHASES = 3          # 推进几次生效
 SETBACKS = 3        # 受阻几次失败
+MIN_PROGRESS = .15
 
 
 def pass_chance(opt: LawOption) -> float:
@@ -77,13 +78,21 @@ def _chance_ok(opt: LawOption, p: dict, fallback: bool) -> bool:
     """正常门槛是 min_pass；law_min_pass 可对关键法单独降门槛（如农本 30%）；
     兜底法再用 fallback_min_pass。0% 的法永远不推。"""
     chance = pass_chance(opt)
-    if chance < .10 or opt.stall >= .70 or opt.success + opt.advance < .025:
+    up = opt.success + opt.advance
+    if chance < .10 or opt.stall >= .70 or up < .025 or (up < MIN_PROGRESS and opt.stall > opt.success):
         return False
     if chance >= _need(opt, p, False):
         return True
     if not fallback:
         return False
     return opt.key in set(p.get("fallback_laws") or ()) and chance >= _need(opt, p, True)
+
+
+def should_stop(progress: dict) -> bool:
+    success, advance = progress.get("success"), progress.get("advance")
+    if (progress.get("setbacks") or 0) < 2 or success is None or advance is None:
+        return False
+    return success + advance < MIN_PROGRESS or (success < .03 and (progress.get("stall") or 0) > .65)
 
 
 def institution_block(snap: Snapshot, opt: LawOption) -> str:
@@ -129,7 +138,10 @@ def commitment_target(snap: Snapshot, options: list[LawOption]) -> LawOption | N
             return None  # 不能跳过佃农等前置直接承诺经济干预
         opt = next((o for o in options if o.key == key), None)
         if opt and not institution_block(snap, opt) and (opt.support_only or (opt.valid and not _chance_ok(opt, _pcfg(snap), False))):
-            return opt
+            projected = replace(opt, success=opt.success + .05)
+            if (projected.success + projected.advance >= MIN_PROGRESS and projected.stall < .55
+                    and pass_chance(projected) >= .20):
+                return projected
         return None
     return None
 
@@ -212,8 +224,8 @@ def reform(snap: Snapshot, options: list[LawOption], enacting: str | None,
             continue
         backers = [ig for ig in snap.igs if not ig.in_gov and not ig.marginal
                    and ig.clout >= p["min_clout_to_add"] and opt.stance.get(ig.name, 0) > 0]
-        viable = [ig for ig in backers if opt.stall < .7 and
-                  pass_chance(replace(opt, success=opt.success + ig.clout)) >= .15]
+        viable = [ig for ig in backers
+                  if _chance_ok(replace(opt, success=opt.success + ig.clout), p, fallback)]
         if not viable:
             continue
         def value(ig):

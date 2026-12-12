@@ -4,7 +4,7 @@
 基础设施吃紧的州开「道路养护」（基础设施 + 建造速度 +10%）。法令名是游戏里的中文名。
 人口调研补充：任何州闹饥荒都优先开「紧急救济」（+5% 食物安全、−50% 该州征税），
 因为饥饿最高 −70% 出生 / +60% 死亡，是唯一能把人口增长打成负数的东西。
-同一州重复提同一法令时，动作层会返回「已是目标状态」，不会重复花钱。
+已颁布的州仍占目标名额，不再重复预留权威。
 """
 
 from __future__ import annotations
@@ -40,6 +40,8 @@ def candidates(snap: Snapshot) -> list[Decision]:
             continue
         n = int(opt.get("max_states", 1))
         for s in _pick_states(snap, opt)[:n]:
+            if name in s.decrees:
+                continue
             out.append(Decision("set_decree", {"state": s.id, "decree": name},
                                 f"{s.name} 颁布「{name}」（人口 {s.population or 0:,.0f}）"))
     return out

@@ -2,8 +2,8 @@
 
 from agent.game import Date
 from agent.gamedata import GameData
-from agent.observe import BuildingRow, Snapshot, StateRow
-from agent.strategy import budget, events, research, trade
+from agent.observe import BuildingRow, LawOption, LawRow, Snapshot, StateRow, WorldSnapshot
+from agent.strategy import budget, decrees, events, operations, politics, production, research, trade
 
 
 def _snap(tax_level: str = "Medium", **country) -> Snapshot:
@@ -85,3 +85,57 @@ def test_research_respects_prerequisites():
     for d in decisions:
         prereqs = set(gd.techs[d.args["tech"]].get("prereqs") or ())
         assert prereqs == set()
+
+
+def test_peace_cuts_share_one_fiscal_limit():
+    army = [dict(name=str(n), type="regular", group="infantry", regular=n,
+                 expected_regular=n, expected_conscripts=0) for n in (483, 2)]
+    for balance, limit in [(16311, 0), (-6000, 2), (-50000, 5)]:
+        s = _snap(tag="CHI", army_size=485, balance=balance)
+        w = WorldSnapshot.capture(s, wars=[], army=army)
+        cuts = [d for d in operations.military(w) if d.kind == "disband"]
+        assert len(cuts) == limit
+
+
+def test_commitment_cannot_override_slow_progress_or_two_setbacks():
+    from pipeline_support import prepare
+    s = _snap(tag="CHI")
+    trade = LawOption("lawgroup_trade_policy", "law_mercantilism", "", [], True, "", .05, 0, .09, .86)
+    land = LawOption("lawgroup_land_reform", "law_tenant_farmers", "", [], True, "", .4, .1, .1, .4)
+    s.laws = {o.group: LawRow(o.group, "old", "", []) for o in (trade, land)}
+    assert politics.commitment_target(s, [trade]) is None
+    p = prepare(s, options=[trade, land], commitments=[dict(law=trade.key, status="active")])
+    assert [i.args["law"] for i in p.approved if i.kind == "enact_law"] == [land.key]
+    s.country["law_enactment"] = dict(law=trade.key, success=.05, advance=0, stall=.133, setbacks=2)
+    assert any(i.kind == "stop_enacting" for i in prepare(s).approved)
+    s.country["law_enactment"]["advance"] = .15
+    assert not any(i.kind == "stop_enacting" for i in prepare(s).approved)
+
+
+def test_current_methods_and_decrees_are_filtered_before_allocation():
+    gd, s = GameData(), _snap(tag="CHI", authority=500)
+    st = StateRow(0, 1, "one", 100, 20, 100, 10000000, None)
+    s.states = [st]
+    st.decrees = ("促进社会流动",)
+    assert not decrees.candidates(s)
+    key = production.LOGGING
+    st.buildings[key] = _row(key, 2)
+    s.prices["tools"] = dict(price=100, sell=100)
+    methods = production.candidates(gd, s, {"steelworking"})
+    assert len(methods[0].args["acceptable"]) == 2
+    st.buildings[key].current_pms = tuple(d.args["acceptable"][-1] for d in methods)
+    assert not production.candidates(gd, s, {"steelworking"})
+
+
+def test_frame_upgrades_follow_observed_price_and_supply_without_downgrading():
+    gd, s = GameData(), _snap()
+    s.prices["iron"] = dict(price=46, sell=10)
+    for i, frame in enumerate(("steel_frame", "iron_frame", "wooden", "wooden")):
+        st = StateRow(i, i, str(i), 100, 20, 100, 10000000, None)
+        st.buildings[production.SECTOR] = _row(production.SECTOR, 1)
+        st.buildings[production.SECTOR].current_pms = (f"pm_{frame}_buildings",)
+        s.states.append(st)
+    changes = production.construction_pm_candidates(gd, s, {"urban_planning"})
+    assert [d.args["state"] for d in changes] == [2]
+    s.prices["iron"]["price"] = 49
+    assert not production.construction_pm_candidates(gd, s, {"urban_planning"})

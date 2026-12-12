@@ -81,7 +81,7 @@
       "institution_bureaucracy_buffer": 500,
       "politics": {
         "min_pass": 0.35,
-        "committed_min_pass": 0.01,
+        "committed_min_pass": 0.20,
         "law_min_pass": {"law_agrarianism": 0.30, "law_oligarchy": 0.30},
         "fallback_after_months": 6,
         "fallback_min_pass": 0.15,
@@ -93,6 +93,7 @@
         "fallback_route": [
           ["lawgroup_land_reform", "law_tenant_farmers"],
           ["lawgroup_economic_system", "law_interventionism"],
+          ["lawgroup_economic_system", "law_agrarianism"],
           ["lawgroup_taxation", "law_per_capita_based_taxation"],
           ["lawgroup_church_and_state", "law_freedom_of_conscience"],
           ["lawgroup_education_system", "law_public_schools"],
@@ -258,7 +259,7 @@
     "construction_pm": {
       "iron": "pm_iron_frame_buildings",
       "steel": "pm_steel_frame_buildings",
-      "iron_price_ratio": 0.75,
+      "iron_price_ratio": 1.20,
       "steel_price_ratio": 1.0,
       "max_per_month": 4
     },

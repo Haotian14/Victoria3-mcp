@@ -1,7 +1,7 @@
 """Explicit estimates of a new building's direct government running cost.
 
 These are reservations, not forecasts of GDP, tax revenue or net investment
-returns. Snapshot does not contain current PMs, ownership shares, throughput or
+returns. Snapshot does not contain future PMs, ownership shares, throughput or
 military-unit upkeep. Missing observations must therefore remain distinguishable
 from a known zero cost. All amounts are per new building level and per week.
 """

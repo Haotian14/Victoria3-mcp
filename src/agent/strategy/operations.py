@@ -78,16 +78,30 @@ def military(world):
     totals = {g: sum(r["expected_regular"] for r in rows if r["group"] == g)
               for g in ("infantry", "artillery", "cavalry")}
     totals["conscripts"] = sum(r["expected_conscripts"] for r in rows)
+    # One shared monthly limit across formations. A small, affordable deficit
+    # is no reason to dismiss workers either.
+    deficit = -(world.country.get("balance") or 0)
+    cuts = 0
+    if deficit > 0:
+        if budget.emergency(world):
+            cuts = 5
+        elif deficit > .05 * (world.country.get("expenses") or 0):
+            cuts = 2
     for row in reversed(rows):
+        if not cuts:
+            break
         for group, field in ((row["group"], "expected_regular"), ("conscripts", "expected_conscripts")):
             if group not in totals or group not in targets:
                 continue
-            over = min(row[field], totals[group] - targets[group])
+            over = min(cuts, row[field], totals[group] - targets[group])
             for n in range(over):
                 args = dict(name=row["name"], group=row["group"], type=row["type"],
                             regular=field == "expected_regular", expected=row[field] - n)
-                yield Decision("disband", args, "和平期裁减超编")
+                yield Decision("disband", args, "和平期财政承压，逐步裁减超编")
                 totals[group] -= 1
+                cuts -= 1
+    if deficit >= 0 or budget.emergency(world):
+        return
     name = rows[0]["name"]
     missing = targets.get("conscripts", 0) - totals["conscripts"]
     if missing > 0:

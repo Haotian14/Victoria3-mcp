@@ -76,6 +76,18 @@ class DerivedFacts:
     unity: int | None
     support: Mapping[str, float]
 
+    @property
+    def expansion_room(self):
+        """Free weekly cash in multiples of one full government materials bill."""
+        t = self.treasury
+        if t.emergency or t.cash < 2 * t.reserve or self.government_capacity <= 0:
+            return 0
+        return max(0, t.balance - self.pending_weekly) / max(1, self.government_capacity * self.unit_cost)
+
+    @property
+    def queue_buffer(self):
+        return min(3, int(self.expansion_room))
+
 
 def shortage(row, base):
     price, buy, sell = (row.get(k) for k in ("price", "buy", "sell"))
