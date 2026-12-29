@@ -69,6 +69,23 @@ def test_preview_matches_actual_dispatch_and_does_not_change_memory(monkeypatch)
     json.dumps(asdict(mem),allow_nan=False)
     assert runner.step(None, mem)["reused"] and len(sent) == len(preview["approved"])
     assert runner.advise(None,mem)[1].interrupt == "already_executed"
+    assert mem.previous["goods"]["wood"] == s.prices["wood"]
+
+
+@pytest.mark.parametrize("day,valid", [("1836.12.2", True), ("1836.11.1", False), ("1837.1.1", False),
+                                       ("1837.2.1", False), ("1836.12.32", False), (None, False)])
+def test_previous_market_only_compares_adjacent_months_after_restore(day, valid):
+    s = populated()
+    s.date = Date(1837, 1, 1)
+    memory = runner.Memory(previous=dict(date=day, goods=s.prices))
+    saved = json.loads(json.dumps(asdict(memory)))
+    prior = prepare(s, runner.Memory(**saved)).facts.previous_prices
+    if valid:
+        assert prior["wood"]["sell"] == 500
+        with pytest.raises(TypeError):
+            prior["wood"]["sell"] = 0
+    else:
+        assert prior is None
 
 
 def test_event_invalidates_first_plan_and_new_cash_controls_replan(monkeypatch):

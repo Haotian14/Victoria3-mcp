@@ -2,11 +2,12 @@
 
 时间全部走界面同一套数据函数（TimeKeeper.*），不按键、不看屏幕。
 存档：游戏没有可直接调用的「立即存档」入口（PauseMenu.Save 只是打开存档窗口），
-所以用游戏自带的每月自动存档（用户目录 pdx_settings.json 的 game.autosave），见 docs/bridge.md。
+所以依靠游戏自带的自动存档（用户目录 pdx_settings.json 的 game.autosave），见 docs/bridge.md。
 """
 
 from __future__ import annotations
 
+import csv
 import glob
 import ctypes
 import json
@@ -78,10 +79,17 @@ def available_memory_gb() -> float:
         raise OSError("无法读取可用内存")
     return status.available / (1024 ** 3)
 
+def running_pids() -> list[int]:
+    result = subprocess.run(["tasklist", "/FI", "IMAGENAME eq victoria3.exe", "/FO", "CSV", "/NH"],
+                            capture_output=True, text=True, errors="replace", timeout=20)
+    if result.returncode:
+        raise RuntimeError("无法核对游戏进程，未尝试启动或重启")
+    return [int(row[1]) for row in csv.reader(result.stdout.splitlines())
+            if len(row) > 1 and row[0].lower() == "victoria3.exe"]
+
+
 def running() -> bool:
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq victoria3.exe", "/NH"],
-                         capture_output=True, text=True, errors="replace").stdout
-    return "victoria3.exe" in out.lower()
+    return bool(running_pids())
 
 
 def set_autosave(value: str) -> bool:
@@ -106,27 +114,43 @@ def set_autosave(value: str) -> bool:
 
 
 def launch(save: str = "", restart: bool = False, autosave: str | None = "monthly",
-           timeout: int = 300, notifications: bool = False) -> str:
+           timeout: int = 300, notifications: bool = False, *, new_tag: str = "") -> str:
     """启动游戏并注入桥接层（scripts/launch.ps1），返回脚本输出。save 为空时继续最近的存档。"""
-    if restart and running():
-        subprocess.run(["taskkill", "/IM", "victoria3.exe", "/F"], capture_output=True)
+    if new_tag:
+        if save or not re.fullmatch(r"[A-Z0-9]{3}", new_tag):
+            raise ValueError("新局需要三位国家代码，不能同时读档")
+        if not restart and running():
+            raise RuntimeError("已有游戏正在运行，未替换当前战役")
+    if restart and (pids := running_pids()):
+        if len(pids) != 1:
+            raise RuntimeError("多个游戏进程同时运行，未关闭任何一个")
+        stop = subprocess.run(["taskkill", "/PID", str(pids[0]), "/F"], capture_output=True, timeout=30)
+        if stop.returncode:
+            raise RuntimeError("无法重启当前游戏进程")
         for _ in range(60):
             if not running():
                 break
             time.sleep(1)
         time.sleep(2)
+        if running():
+            raise RuntimeError("游戏进程仍存在，停止重启")
     if autosave and not running():
         set_autosave(autosave)
     args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", LAUNCH,
             "-TimeoutSec", str(timeout)]
-    if save:
+    if new_tag:
+        args += ["-NewTag", new_tag]
+    elif save:
         args += ["-Save", save]
     if not notifications:
         args.append("-NoNotifications")   # 游戏的 -no_notifications：不弹窗、不自动暂停
-    if running():
+    if not new_tag and running():
         args.append("-Attach")
     p = subprocess.run(args, capture_output=True, timeout=timeout + 60)
-    out = (p.stdout + p.stderr).decode("gbk", errors="replace")
+    try:
+        out = (p.stdout + p.stderr).decode("utf-8-sig")
+    except UnicodeDecodeError:
+        out = (p.stdout + p.stderr).decode("gbk", errors="replace")
     if p.returncode != 0:
         raise RuntimeError(f"启动失败：{out.strip()[-500:]}")
     return out
@@ -185,20 +209,20 @@ class Clock:
         now = self.date()
         if now >= target:
             return now
-        self.set_speed(MAX_SPEED)
-        self.resume()
         t0 = time.time()
         stalled = 0
         last_tick = t0
         try:
+            self.set_speed(MAX_SPEED)
+            self.resume()
             while time.time() - t0 < timeout:
                 time.sleep(poll)
-                if on_tick is not None and time.time() - last_tick >= tick_interval:
-                    last_tick = time.time()
-                    on_tick()
                 prev, now = now, self.date()
                 if now >= target:
                     break
+                if on_tick is not None and time.time() - last_tick >= tick_interval:
+                    last_tick = time.time()
+                    on_tick()
                 # 事件弹窗等会把游戏停住：日期一阵子没动就看看是不是暂停了，是就继续
                 stalled = stalled + 1 if now == prev else 0
                 if stalled >= 20 and self.paused():

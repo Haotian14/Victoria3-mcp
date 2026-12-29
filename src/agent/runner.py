@@ -1,21 +1,22 @@
 """Monthly orchestration and clock control. Policies and writes live elsewhere."""
 from __future__ import annotations
 
-import json
 import os
 import time
 from copy import deepcopy
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from agent import gamedata, observe, perception
 from agent.actions import Actions, ActionStatus
-from agent.bridge import Bridge
+from agent.coverage import Coverage
+from agent.bridge import Bridge, BridgeError
+from agent.campaign_history import append_jsonl, record_decision
 from agent.executor import execute
 from agent.game import Clock
 from agent.memory import Memory
-from agent.strategy import budget, plan as planner
+from agent.strategy import budget, decrees, defense, journal, plan as planner
 from agent.strategy.facts import Treasury, amount
-from agent.telemetry import metrics, _situation_alerts, _je_detail
+from agent.telemetry import expansion_review, metrics, _situation_alerts, _je_detail
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LOG_DIR = os.path.join(ROOT, "logs")
@@ -25,6 +26,10 @@ class FiscalStop(RuntimeError):
     """护栏无法自动消除风险时，暂停诊断，保留全部记录。"""
 
 
+class StopRequested(RuntimeError):
+    """A cooperative stop, with the current monthly decision already recorded."""
+
+
 def record_fiscal(snap: observe.Snapshot, mem: Memory, note: Callable[[str], None], cadence: str) -> None:
     m = metrics(snap)
     unity = snap.country.get("fragile_unity") if snap.country.get("tag") == "CHI" else mem.fragile_unity
@@ -32,8 +37,7 @@ def record_fiscal(snap: observe.Snapshot, mem: Memory, note: Callable[[str], Non
              emergency=budget.emergency(snap), law_stall=mem.law_stall, enacting=mem.enacting)
     mem.fiscal_history.append(m)
     os.makedirs(LOG_DIR, exist_ok=True)
-    with open(os.path.join(LOG_DIR, "fiscal.jsonl"), "a", encoding="utf-8") as f:
-        f.write(json.dumps(m, ensure_ascii=False) + "\n")
+    append_jsonl(os.path.join(LOG_DIR, "fiscal.jsonl"), m)
     def fmt(key: str) -> str:
         value = m.get(key)
         return "?" if value is None else f"{value:,.0f}"
@@ -81,9 +85,7 @@ def step(b: Bridge, mem: Memory, note: Callable[[str], None] = lambda s: None,
     day = str(world.date)
     if mem.last_step_date == day and mem.last_step_result is not None:
         return {**deepcopy(mem.last_step_result), "reused": True}
-    mem.step_in_progress = mem.last_observed_date = day
-    if checkpoint:
-        checkpoint(mem)
+    mem.last_observed_date = day
     initial = plan.to_dict()
     replans, results, receipts = [], [], []
     for _ in range(32):
@@ -98,14 +100,44 @@ def step(b: Bridge, mem: Memory, note: Callable[[str], None] = lambda s: None,
             continue
         if plan.interrupt == "event" and not plan.approved:
             raise FiscalStop("事件没有安全选项，停止推进")
+        ids = [entry["id"] for entry in (plan.ledger.get("journal") or {}).get("entries", ())
+               if entry.get("id") and entry.get("active") is not False]
+        record_decision(world, mem, plan, ids)
+        journal.record(mem, plan)
+        mem.step_in_progress = day
+        if checkpoint:
+            checkpoint(mem)
         if not plan.interrupt:
             facts = plan.facts
             if law_vanished(mem.enacting, world) and not facts.enacting:
                 mem.blocked[mem.enacting] = facts.month + 24
             mem.enacting, mem.fragile_unity = facts.enacting, facts.unity
             m = metrics(world)
+            if facts.funding:
+                m["construction_funding"] = facts.funding.report()
+            m["construction_plan"] = dict(plan.construction()["budget"], expansion=expansion_review(plan))
+            if facts.trade_reform:
+                m["trade_reform"] = facts.trade_reform.report()
+            m["journal_review"] = plan.ledger.get("journal", {})
             mem.history.append(m)
+            decree_history = decrees.history(world, mem)
             mem.previous = {k: m.get(k) for k in ("date", "sol", "radicals")}
+            mem.previous["journal_ids"] = ids
+            if decree_history:
+                mem.previous["decrees"] = decree_history
+            # Store only the last complete monthly market, never an interrupt
+            # snapshot or a forecast. Partial and legacy checkpoints stay usable.
+            if world.prices:
+                mem.previous["goods"] = {key: {k: row.get(k) for k in ("buy", "sell", "price", "base")}
+                                         for key, row in world.prices.items() if isinstance(row, Mapping)}
+            if facts.funding:
+                mem.previous["construction_funding"] = facts.funding.history()
+            if facts.reform_basis:
+                mem.previous["reform_basis"] = facts.reform_basis
+                law, observed, _ = facts.reform_basis
+                m["reform_preparation"] = dict(law=law, observed_month=observed,
+                                               age_months=facts.month - observed, target=facts.reform_target,
+                                               available=world.country.get("bureaucracy"))
             mem.situation = _situation_alerts(world, mem)
             note(f"[{day}] {world.name}  " + "，".join(mem.situation))
             for e in world.journal.get("journal_entries", ()):
@@ -113,6 +145,7 @@ def step(b: Bridge, mem: Memory, note: Callable[[str], None] = lambda s: None,
                     note(_je_detail(e, world))
             record_fiscal(world, mem, note, "monthly")
         batch = execute(b, plan, world, mem, note)
+        journal.record(mem, plan, batch)
         results.extend(batch)
         receipts.extend(dict(id=i.key, **r.to_dict()) for i, r in zip(plan.approved, batch))
         if not plan.interrupt:
@@ -133,15 +166,51 @@ def step(b: Bridge, mem: Memory, note: Callable[[str], None] = lambda s: None,
     return result
 
 
-def monitor(b, mem, note):
-    """Only events and emergency cutbacks may interrupt monthly play."""
+def monitor(b, mem, note, checkpoint=None):
+    """Recheck active conflicts, events, urgent journal changes and treasury risks."""
+    # Each full Qing scan reads all five building lists in every state. A
+    # normal, event-free week needs only the national balance sheet. Escalate
+    # to the complete interrupt planner before making any decision or write.
+    name, country, tax, tech, date = observe.country(b)
+    quick = observe.Snapshot(date, name, country, tax, tech, {}, {}, [])
+    validate(quick)
+    player = Actions(b)
+    reasons = (journal.alerts(mem, date, country, player.journal_index())
+               if mem.journal.get("last_complete") else [])
+    if reasons:
+        note(f"    日志复查 [{date}] " + "，".join(reasons))
+    if not reasons and not budget.emergency(quick) and not player.events():
+        if not country.get("conflict"):
+            record_fiscal(quick, mem, note, "weekly")
+            return
+        # A stalled war often has neither an invasion nor a new order to
+        # give. Keep weekly military observations without scanning 40 states.
+        alert = observe.WorldSnapshot.capture(quick, **perception.conflict_readings(Coverage(b)))
+        if not any(defense.responses(alert, urgent=True)):
+            record_fiscal(alert, mem, note, "weekly")
+            return
     for _ in range(32):
-        world = perception.capture(b, urgent=True)
+        # A new journal objective may need the whole economy or a legal
+        # feasibility check. Always use interrupt policies, never another
+        # monthly construction/PM/tax cycle.
+        world = perception.capture(b, urgent=not reasons)
         validate(world)
         plan = planner.prepare(gamedata.get(), world, mem, urgent=True)
         if plan.interrupt and not plan.approved:
             raise FiscalStop("事件没有安全选项")
-        execute(b, plan, world, mem, note)
+        journal.record(mem, plan)
+        if plan.approved:
+            mem.interrupt_in_progress = str(world.date)
+            if checkpoint:
+                checkpoint(mem)
+            batch = execute(b, plan, world, mem, note)
+            journal.record(mem, plan, batch)
+            mem.interrupt_in_progress = None
+            if checkpoint:
+                checkpoint(mem)
+        review = plan.ledger.get("journal") or {}
+        if review.get("entries") and (reasons or any(i.kind == "journal" for i in plan.approved)):
+            mem.journal_updates.append(dict(reasons=reasons, review=review))
         if not plan.interrupt:
             record_fiscal(world, mem, note, "weekly")
             return
@@ -150,8 +219,7 @@ def monitor(b, mem, note):
 
 def _record(summary: dict[str, Any]) -> None:
     os.makedirs(LOG_DIR, exist_ok=True)
-    with open(os.path.join(LOG_DIR, "runs.jsonl"), "a", encoding="utf-8") as f:
-        f.write(json.dumps(summary, ensure_ascii=False) + "\n")
+    append_jsonl(os.path.join(LOG_DIR, "runs.jsonl"), summary)
 
 
 def play(b: Bridge, months: int = 12, verbose: Callable[[str], None] | None = None,
@@ -164,6 +232,8 @@ def play(b: Bridge, months: int = 12, verbose: Callable[[str], None] | None = No
     mem = mem if mem is not None else Memory()
     mem.label = label or ("strategy" if act else "baseline")
     history_start, fiscal_start, log_start = len(mem.history), len(mem.fiscal_history), len(mem.log)
+    action_start = len(mem.action_log)
+    journal_start = len(mem.journal_updates)
     counts_start = {kind: list(counts) for kind, counts in mem.counts.items()}
     outcomes_start = {kind: dict(counts) for kind, counts in mem.outcome_counts.items()}
     clock = Clock(b)
@@ -176,16 +246,31 @@ def play(b: Bridge, months: int = 12, verbose: Callable[[str], None] | None = No
 
     t0 = time.time()
     start = clock.date()
+    name = None
+    error_type = None
     stopped = f"已走满 {months} 个月"
     for _ in range(months):
         try:
+            if act and os.path.exists(os.path.join(LOG_DIR, "stop-play")):
+                raise StopRequested()
             if act:
-                before_step = len(mem.history)
-                result = step(b, mem, note, checkpoint=checkpoint)
-                if len(mem.history) == before_step:
-                    # A preceding standalone step already acted on this date.
-                    # Include its observation in this report without repeating actions.
-                    mem.history.append(deepcopy(result["metrics"]))
+                now = clock.date()
+                if mem.advance_to and now >= observe.Date.parse(mem.advance_to):
+                    mem.advance_to = None
+                if mem.advance_to:
+                    if now.next_month() != observe.Date.parse(mem.advance_to) or not mem.last_step_result:
+                        raise FiscalStop("推进目标与上次决策不符")
+                    note(f"[{now}] 续走至 {mem.advance_to}，不重复当月决策")
+                    mem.history.append(metrics(observe.snapshot(b, with_buildings=False)))
+                else:
+                    before_step = len(mem.history)
+                    result = step(b, mem, note, checkpoint=checkpoint)
+                    if len(mem.history) == before_step:
+                        # A preceding standalone step already acted on this date.
+                        mem.history.append(deepcopy(result["metrics"]))
+                    mem.advance_to = str(now.next_month())
+                    if checkpoint:
+                        checkpoint(mem)
             else:
                 snap = observe.snapshot(b, with_buildings=False)
                 mem.history.append(metrics(snap))
@@ -195,35 +280,58 @@ def play(b: Bridge, months: int = 12, verbose: Callable[[str], None] | None = No
 
                 def on_tick() -> None:
                     if os.path.exists(os.path.join(LOG_DIR, "stop-play")):
-                        raise FiscalStop("收到 logs/stop-play 停止标记，暂停并保存诊断")
+                        raise StopRequested()
                     from datetime import date as calendar_date
                     now = clock.date()
                     ordinal = calendar_date(now.year, now.month, now.day).toordinal()
                     due = last_check["day"] is None or ordinal - last_check["day"] >= 7
                     if due or Actions(b).events():
                         clock.pause()
-                        monitor(b, mem, note)
+                        monitor(b, mem, note, checkpoint)
                         last_check["day"] = ordinal
                         clock.resume()
 
                 callback = on_tick
             else:
                 callback = None
-            reached = clock.run_until(clock.date().next_month(), on_tick=callback)
+            target = observe.Date.parse(mem.advance_to) if act else clock.date().next_month()
+            reached = clock.run_until(target, on_tick=callback)
             mem.last_observed_date = str(reached)
+            mem.advance_to = None
             if checkpoint:
                 checkpoint(mem)
+        except StopRequested:
+            stopped = "主动停止"
+            note(stopped)
+            break
         except Exception as exc:      # 记一笔再停，已走的月份照样记入 runs.jsonl
+            error_type = type(exc).__name__
             stopped = f"出错：{type(exc).__name__}: {exc}"
             note(stopped)
             break
+    snapshot_retries = 0
     try:
-        final_snap = observe.snapshot(b, with_buildings=False)
+        # The monthly clock and any writes have already run. Retry just the
+        # read, never another step or another run_until on a missing receipt.
+        for delay in (.2, .7, None):
+            try:
+                final_snap = observe.snapshot(b, with_buildings=False)
+                break
+            except (BridgeError, TimeoutError) as exc:
+                if error_type or delay is None:
+                    raise
+                snapshot_retries += 1
+                note(f"月末读回暂时失败，{delay} 秒后重新读取 {exc}")
+                time.sleep(delay)
+        name = final_snap.name
         mem.history.append(metrics(final_snap))
         mem.last_observed_date = str(final_snap.date)
         record_fiscal(final_snap, mem, note, "final")
-    except Exception:
-        pass
+    except Exception as exc:
+        if not error_type:
+            error_type = type(exc).__name__
+            stopped = f"出错：结束读回失败 {error_type}: {exc}"
+            note(stopped)
     if checkpoint:
         checkpoint(mem)
     history = mem.history[history_start:]
@@ -237,7 +345,7 @@ def play(b: Bridge, months: int = 12, verbose: Callable[[str], None] | None = No
                 if values != outcomes_start.get(kind, {})}
     summary = {
         "t": time.strftime("%Y-%m-%d %H:%M:%S"), "label": label or ("strategy" if act else "baseline"),
-        "stopped": stopped, "country": observe.country(b)[0],
+        "stopped": stopped, "country": name, "error_type": error_type, "snapshot_retries": snapshot_retries,
         "start": str(start), "end": history[-1]["date"] if history else None,
         "months": (observe.Date.parse(history[-1]["date"]).months_since(start) if history else 0),
         "seconds": round(time.time() - t0),
@@ -245,6 +353,8 @@ def play(b: Bridge, months: int = 12, verbose: Callable[[str], None] | None = No
         "end_metrics": history[-1] if history else None,
         "actions": counts, "history": history, "fiscal_history": mem.fiscal_history[fiscal_start:],
         "action_outcomes": outcomes,
+        "action_log": mem.action_log[action_start:],
+        "journal_updates": mem.journal_updates[journal_start:],
     }
     _record(summary)
     summary["log_tail"] = mem.log[log_start:][-40:]

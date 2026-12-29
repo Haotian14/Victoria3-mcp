@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import inspect
 import os
+import re
 import sys
+from pathlib import Path
 from typing import Any, Literal, get_type_hints
 from pydantic import TypeAdapter
 
@@ -27,7 +29,7 @@ from agent import gamedata, observe, paths, pdx, save, state  # noqa: E402
 from agent.actions import ActionResult  # noqa: E402
 from agent.coverage import Coverage  # noqa: E402
 from agent.bridge import Bridge, BridgeError, GameError, plain  # noqa: E402
-from agent.game import Clock, launch, running, wait_in_game  # noqa: E402
+from agent.game import Clock, Date, launch, running, wait_in_game  # noqa: E402
 from agent.strategy import economy  # noqa: E402
 from agent.session import SessionService  # noqa: E402
 
@@ -47,7 +49,7 @@ ACT_PARAMS = {
     "company": "key: 公司类型, create: true 创建 / false 解散",
     "negotiate": "ig_index: 利益集团下标",
     "choose_event_option": "event_id, option（events 工具列出的序号）",
-    "press_button": "entry: 日志条目 key, button: 按钮名字（journal 工具列出）",
+    "press_button": "entry: 日志条目 key, button: 按钮名字, instance_id: 多实例时须提供 journal 工具列出的编号",
     "take_decision": "decision: 决议名字（journal 工具列出）",
     "set_institution": "institution: 机构名字, level",
     "stop_institution_change": "institution",
@@ -309,7 +311,8 @@ def country_state(path: str = "", states_limit: int = 12) -> dict[str, Any]:
     "save 不为空时先重启游戏并载入该存档；tag 不为空时用控制台换成该国（如 PRU）。"
     "baseline=true 时不做任何动作，只记录指标（对照组）。结果追加到 logs/runs.jsonl。"
 ))
-def play(months: int = 12, save: str = "", tag: str = "", baseline: bool = False) -> dict[str, Any]:
+def play(months: int = 12, save: str = "", tag: str = "", baseline: bool = False,
+         label: str = "") -> dict[str, Any]:
     if not isinstance(months, int) or isinstance(months, bool) or not 1 <= months <= 1200:
         raise ValueError("months 必须是 1–1200 的整数")
     with sessions.write():
@@ -321,7 +324,7 @@ def play(months: int = 12, save: str = "", tag: str = "", baseline: bool = False
             sessions.reset()
             Clock(bridge).pause()
             bridge.console(f"tag {tag}")
-        label = ("baseline" if baseline else "strategy") + (f":{tag}" if tag else "")
+        label = label or ("baseline" if baseline else "strategy") + (f":{tag}" if tag else "")
         s = sessions.play(months, label=label, act=not baseline)
         s.pop("history", None)
         return s
@@ -335,8 +338,12 @@ def step() -> dict[str, Any]:
 @server.tool(description="策略本月会怎么做、为什么（不执行）。")
 def advise() -> dict[str, Any]:
     snap, plan = sessions.advise()
+    reforms = [dict(law=o.key, valid=o.valid, reason=o.why_not, success=o.success,
+                    advance=o.advance, stall=o.stall, stance=dict(o.stance)) for o in snap.options]
     return {"date": str(snap.date), "country": snap.name, "plan": plan.summary(),
             "execution_plan": plan.to_dict(), "construction": plan.construction(),
+            "journal_review": plan.ledger.get("journal", {}),
+            "reforms": reforms, "commitments": observe.plain_data(snap.commitments),
             "derived_targets": {"bureaucracy_target": plan.facts.bureaucracy_target} if plan.facts else {},
             "scope": "与 step 共用完整计划。事件后重算，执行前复核状态变化。"}
 
@@ -360,13 +367,23 @@ def get_state(states_limit: int = 8, buildings: bool = True) -> dict[str, Any]:
         states_out.append({
             "id": s.id, "name": s.name, "population": s.population, "labor": s.labor,
             "incorporated": s.incorporated, "infrastructure": s.infrastructure,
+            "urbanization": s.urbanization, "has_urban_center": s.has_urban_center, "turmoil": s.turmoil,
+            "urbanization_per_level": s.urbanization_per_level,
+            "famine": s.famine, "isolated": s.isolated, "taxation_revenue": s.taxation_revenue,
+            "tax_capacity": s.tax_capacity, "tax_capacity_usage": s.tax_capacity_usage,
+            "tax_capacity_mult": s.tax_capacity_mult, "tax_waste_amount": s.tax_waste_amount,
+            "uncollected_tax_amount": s.uncollected_tax_amount,
             "infrastructure_usage": s.infrastructure_usage, "free_arable": s.free_arable,
             "buildings": [{"building": k, "levels": r.levels, "queued": r.queued, "employment": r.employment,
                            "profitability": r.profitability, "can_queue": r.can_queue}
                           for k, r in s.buildings.items() if r.levels or r.queued]})
-    return {"date": str(snap.date), "country": snap.name, **snap.country, "tax_level": snap.tax_level,
+    return {"date": str(snap.date), "country": snap.name, **snap.country, **observe.rankings(bridge),
+            "tax_level": snap.tax_level,
+            "institution_details": ({name: vars(row) for name, row in snap.institution_details.items()}
+                                    if snap.institution_details is not None else None),
             "researching": snap.researching, "laws": {g: l.key or l.name for g, l in snap.laws.items()},
-            "prices": snap.prices, "states": states_out}
+            "prices": snap.prices, "states": states_out,
+            "interest_groups": [vars(ig) for ig in snap.igs]}
 
 
 @server.tool(description="单个玩家动作。常用参数可直接传入或放在 params。通过 action_schema 查询扩展动作。")
@@ -477,7 +494,10 @@ def journal() -> dict[str, Any]:
 def military(admirals: bool = False, offers: bool = False) -> dict[str, Any]:
     a = Coverage(bridge)
     try:
-        return {"commanders": a.commanders(admirals, offers), "formations": a.formations(admirals)}
+        data = {"commanders": a.commanders(admirals, offers), "formations": a.formations(admirals)}
+        if not admirals:
+            data["units"] = observe.army_entries(bridge)
+        return data
     except (GameError, BridgeError) as e:
         return {"ok": False, "error": str(e)}
 
@@ -499,8 +519,13 @@ def diplomacy(country: str = "") -> dict[str, Any]:
     try:
         out: dict[str, Any] = {"plays": a.plays(), "wars": a.wars(), "proposals": a.proposals(),
                                "treaties": a.treaties(), "research_queue": a.research_queue()}
+        out["invasions"] = [dict(i, war=w["name"]) for w in out["wars"] for i in a.invasions(w["index"])]
         if country:
             out["actions"] = a.diplomatic_actions(country)
+            out["treaty_ports"] = a.treaty_ports(country)
+            out["investment_rights"] = a.investment_rights()
+            out["embassy_count"] = a.embassy_count(bridge.read("[GetMetaPlayer.GetPlayedOrObservedCountry.GetTagName]"))
+            out["opium_exposure"] = observe.opium_exposure(bridge)
         return out
     except (GameError, BridgeError, ValueError) as e:
         return {"ok": False, "error": str(e)}
@@ -529,11 +554,51 @@ def query(text: str) -> dict[str, Any]:
 @server.tool(description="启动游戏（不经启动器，-debug_mode）并注入桥接层；save 为空时继续最近的存档。restart=true 先关掉正在运行的游戏。")
 def launch_game(save: str = "", restart: bool = False) -> dict[str, Any]:
     with sessions.write():
+        if save and not restart and running():
+            return {"ok": False, "error": "游戏已运行，当前战役未被替换或误作指定存档"}
         if restart or not running():
             sessions.reset()
         out = launch(save=save, restart=restart, autosave="yearly")
         wait_in_game(bridge)
+        if save:
+            Clock(bridge).pause()
         return {"ok": True, "output": out.strip()[-400:]}
+
+
+@server.tool(description=(
+    "按本机游戏版本直接新开 1836 单机战役（默认 CHI 大清），核对国家、日期后停在开局。"
+    "不载入旧存档。已有游戏时默认拒绝替换，restart=true 将结束原进程，未保存的进度会丢失。"
+))
+def new_game(tag: str = "CHI", restart: bool = False) -> dict[str, Any]:
+    tag = tag.upper()
+    if not re.fullmatch(r"[A-Z0-9]{3}", tag):
+        raise ValueError("需要三位国家代码，如 CHI")
+    with sessions.write():
+        gamedata.validate_installed_version()
+        if running() and not restart:
+            return {"ok": False, "error": "游戏已运行，当前战役未被替换"}
+        launch(new_tag=tag, restart=restart, autosave="yearly")
+        sessions.reset()
+        wait_in_game(bridge, timeout=120)
+        Clock(bridge).pause()
+        name, country, tax, tech, date = observe.country(bridge)
+        result = {"tag": country.get("tag"), "country": name, "date": str(date),
+                  "version": gamedata.get().version, "tax_level": tax, "researching": tech}
+        if country.get("tag") != tag or date != Date(1836, 1, 1):
+            return {**result, "ok": False, "error": "新局国家或日期与请求不符，已暂停"}
+        return {**result, "ok": True}
+
+
+@server.tool(description=(
+    "保留已写完的自动存档为独立的 v3mcp_<label>.v3，核对日期、国家和当前游戏版本，不覆盖已有文件。"
+    "默认复制 autosave，需提供游戏日期（如 1841.1.1）和国家显示名。不会推进时间或触发立即存档。"
+))
+def checkpoint(label: str, date: str, country: str = "大清",
+               source: Literal["autosave", "autosave_exit"] = "autosave") -> dict[str, Any]:
+    with sessions.write():
+        gamedata.validate_installed_version()
+        return save.archive_autosave(Path(paths.save_dir()), label, date=str(Date.parse(date)),
+                                     country=country, version=gamedata.get().version, source=source)
 
 
 @server.tool(description="桥接层是否在线，以及定位到的游戏函数。")

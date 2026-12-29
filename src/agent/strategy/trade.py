@@ -32,6 +32,9 @@ def candidates(snap: Snapshot) -> list[Decision]:
     exit_ratio = float(spec.get("exit_ratio", 1.05))
     over = float(spec.get("oversupply_ratio", 1.3))
     balance = snap.country.get("balance") or 0.0
+    qing = snap.country.get("tag") == "CHI"
+    food_guard = qing and ((snap.country.get("law_enactment") or {}).get("law") == "law_tenant_farmers"
+                           or (snap.country.get("sol") or 99) < 9)
     out: list[Decision] = []
     for g in goods:
         cur = snap.trade_policies.get(g) or {}
@@ -42,6 +45,22 @@ def candidates(snap: Snapshot) -> list[Decision]:
             continue
         buy_ratio, sell_ratio, price_ratio = _signal(p)
         cur_i, cur_e = cur.get("Import", ""), cur.get("Export", "")
+        # Opium dependence is itself the event trigger. Treating it as a
+        # generic shortage used to remove its import tariff on day one.
+        if qing and g == "opium":
+            if (snap.country.get("opium_unresolved") and not snap.country.get("opium_target")
+                    and not snap.country.get("opium_conceded") and cur_i and cur_i != "TariffsMax"):
+                out.append(Decision("trade_policy", {"goods": g, "side": "Import", "policy": "TariffsMax"},
+                                    "抑制鸦片进口，关税本身无法确保消除危机", score=4e4))
+            continue
+        if g == "grain" and food_guard:
+            if cur_i and cur_i != "TariffsNone":
+                out.append(Decision("trade_policy", {"goods": g, "side": "Import", "policy": "TariffsNone"},
+                                    "粮食安全：取消粮食进口关税", score=3e4))
+            if cur_e and cur_e not in ("TariffsHigh", "TariffsMax"):
+                out.append(Decision("trade_policy", {"goods": g, "side": "Export", "policy": "TariffsHigh"},
+                                    "粮食安全：保留本地谷物，避免补贴出口", score=3e4 - 1))
+            continue
         if buy_ratio >= short or price_ratio >= price_short:
             if cur_i != "TariffsNone":
                 out.append(Decision("trade_policy", {"goods": g, "side": "Import", "policy": "TariffsNone"},

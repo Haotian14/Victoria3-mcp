@@ -24,6 +24,15 @@ class ProjectCost:
     operating_weekly: float | None
     construction_points: float | None
     source: str
+    # Only staffed sectors with an observed frame and complete prices expose
+    # a verified payroll. The ordinary quote always remains gross.
+    sector_materials: float | None = None
+    sector_payroll: float | None = None
+
+    def gross_at(self, multiplier):
+        if self.operating_weekly is None or self.sector_materials is None:
+            return self.operating_weekly
+        return self.operating_weekly + self.sector_materials * (multiplier - 1)
 
 
 # The extracted buildings table has group IDs, but no financing/category metadata.
@@ -76,11 +85,26 @@ def _wage(snap: Snapshot, state_id: int) -> tuple[float | None, str]:
     return (median(national), "observed national wages") if national else (None, "unobserved wages")
 
 
+def standing_payroll(row, workers):
+    """Reserve the larger of a full staffed level's observed pay and its wage-rate quote."""
+    if not row or not row.levels or not row.financials_complete:
+        return None
+    paid = _number(row.wages_expense, positive=True)
+    fraction = _number(row.employment, positive=True)
+    rate = _number(row.wage_rate, positive=True)
+    mix = _number(cfg()["construction"].get("wage_mix"), positive=True)
+    if not paid or not fraction or fraction > 1 or not rate or not mix or workers <= 0:
+        return None
+    return max(paid / (row.levels * fraction), workers * rate * mix / 10000)
+
+
 def estimate(gd: GameData, snap: Snapshot, decision: Decision, researched: set[str],
              costs: dict[str, float]) -> ProjectCost:
     """Reserve gross running expense; never credit commercial profits to treasury.
 
-    For government buildings, each unlocked PM group contributes the maximum
+    For an active construction sector, the next level inherits the state's
+    observed frame; a later conversion is priced separately by the ledger.
+    Otherwise each unlocked government PM group contributes the maximum
     nonnegative input bill plus maximum nonnegative employment across its options.
     This is a conservative choice of static PMs, not a bound on future prices or
     throughput. A new construction sector's future material bill is additional to
@@ -126,11 +150,15 @@ def estimate(gd: GameData, snap: Snapshot, decision: Decision, researched: set[s
     if not groups:
         return ProjectCost(None, points, f"missing production groups; {construction_source}")
     sector = group == "bg_construction"
+    observed_frame = None
     inputs_cost, workers = 0.0, 0.0
     base_fallback: set[str] = set()
     for pmg in groups:
-        options = [gd.pms[pm] for pm in (gd.pmgs.get(pmg) or {}).get("pms", [])
-                   if economy.pm_unlocked(gd, pm, researched, laws)]
+        methods = (gd.pmgs.get(pmg) or {}).get("pms", [])
+        if sector and row and row.levels:
+            observed_frame = next((pm for pm in methods if pm in row.current_pms), None)
+        options = ([gd.pms[observed_frame]] if observed_frame else
+                   [gd.pms[pm] for pm in methods if economy.pm_unlocked(gd, pm, researched, laws)])
         if not options:
             return ProjectCost(None, points, f"missing unlocked production methods: {pmg}; {construction_source}")
         group_inputs, group_workers = [], []
@@ -157,13 +185,20 @@ def estimate(gd: GameData, snap: Snapshot, decision: Decision, researched: set[s
         workers += max(group_workers)
     if inputs_cost <= 0 and workers <= 0:
         return ProjectCost(None, points, f"government expense not represented in PM data; {construction_source}")
-    amount = inputs_cost + workers * wage
+    measured = standing_payroll(row, workers) if sector and observed_frame else None
+    payroll = max(workers * wage, measured or 0.)
+    amount = inputs_cost + payroll
     if not math.isfinite(amount):
         return ProjectCost(None, points, f"nonfinite cost estimate; {construction_source}")
     detail = "future sector materials and standing wages; existing bills remain in balance" if sector else "gross input and wage estimate"
-    source = f"{detail}; unlocked-PM envelope; {wage_source}; throughput/ownership not observed"
+    pricing = f"observed {observed_frame}" if observed_frame else "unlocked-PM envelope"
+    source = f"{detail}; {pricing}; {wage_source}; throughput/ownership not observed"
     if port_reservation:
         source += "; private port gross reservation"
     if base_fallback:
         source += "; static base-price fallback: " + ",".join(sorted(base_fallback))
-    return ProjectCost(amount, points, f"{source}; {construction_source}")
+    elif measured:
+        return ProjectCost(amount, points, f"{source}; observed sector payroll; {construction_source}",
+                           sector_materials=inputs_cost, sector_payroll=payroll)
+    return ProjectCost(amount, points, f"{source}; {construction_source}",
+                       sector_materials=inputs_cost if sector else None)

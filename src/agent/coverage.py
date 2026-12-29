@@ -24,7 +24,8 @@ import time
 from typing import Any
 
 from agent import paths
-from agent.actions import ARMIES, FLEETS, PLAYS, ActionResult, ActionStatus, Actions
+from agent.actions import ARMIES, FLEETS, PLAYS, WARS, ActionResult, ActionStatus, Actions, _flag, _label
+from agent.observe import UPGRADING, _f
 from agent.bridge import BridgeError, GameError, PLAYER, PLAYER_MUT, plain, object_type_name, vtable_type_name
 
 SHIP_LIST = f"{PLAYER_MUT}.GetShipList"
@@ -38,6 +39,25 @@ FORMATION_FIELDS = [
     "MilitaryFormation.IsSelected",
     "MilitaryFormation.GetNumShips",
     "MilitaryFormation.GetCurrentHQ.GetName",
+    "MilitaryFormation.IsMobilizing",
+    "MilitaryFormation.GetExpectedNumRegulars",
+    "MilitaryFormation.GetMaxConscripts",
+    "MilitaryFormation.HasRaisedConscripts",
+    "IsValid(MilitaryFormation.Mobilize)",
+    "IsValid(MilitaryFormation.Demobilize)",
+    "IsValid(MilitaryFormation.RaiseConscripts)",
+    "MilitaryFormation.IsTraveling",
+    "MilitaryFormation.GetTravelDaysLeft",
+    "MilitaryFormation.HasInvasion",
+    "MilitaryFormation.GetInvasion.GetTargetState.GetNameNoFormatting",
+    "MilitaryFormation.GetInvasion.GetInvaderCountry.GetNameNoFormatting",
+    "MilitaryFormation.GetCommander.GetFullName",
+    "MilitaryFormation.IsFullyMobilized",
+    "MilitaryFormation.HasCommander",
+    "MilitaryFormation.IsAtFront",
+    "MilitaryFormation.IsInBattle",
+    "MilitaryFormation.GetOrganizationPercentage|3",
+    "MilitaryFormation.GetNumRegulars",
 ]
 SHIP_FIELDS = [
     "Ship.GetNameNoFormatting",
@@ -69,7 +89,7 @@ FORMATION_COMMANDS: dict[str, tuple[str, list[str]]] = {
     "Demobilize": ("MilitaryFormation.Demobilize",
                    ["MilitaryFormation.IsMobilized", "MilitaryFormation.IsMobilizing"]),
     "RaiseConscripts": ("MilitaryFormation.RaiseConscripts",
-                        ["MilitaryFormation.GetNumConscripts",
+                        ["MilitaryFormation.HasRaisedConscripts", "MilitaryFormation.GetNumConscripts",
                          "MilitaryFormation.GetConscriptsMobilizationPercentage"]),
     "Disband": ("MilitaryFormation.Disband", []),
     "DisembarkFormation": ("MilitaryFormation.DisembarkFormation",
@@ -103,9 +123,28 @@ class Coverage(Actions):
     def formations(self, fleets: bool = False) -> list[dict[str, Any]]:
         """玩家陆军（fleets=False）或海军（fleets=True）编队。"""
         lst = FLEETS if fleets else ARMIES
-        return [{"index": i, "name": plain(n), "tag": plain(t), "mobilized": m == "1",
-                 "selected": s == "1", "ships": int(float(sh or 0)), "hq": plain(hq or "")}
-                for i, (n, t, m, s, sh, hq) in enumerate(self.b.rows(lst, FORMATION_FIELDS))]
+        records = []
+        for i, row in enumerate(self.b.rows(lst, FORMATION_FIELDS[:6] if fleets else FORMATION_FIELDS)):
+            n, t, m, s, sh, hq = row[:6]
+            item = dict(index=i, name=_label(n), tag=_label(t), mobilized=_flag(m),
+                        selected=_flag(s), ships=int(_f(sh) or 0), hq=_label(hq))
+            if not fleets:
+                pending, strength, reserve, raised, up, down, call = row[6:13]
+                traveling, days, assigned, target, invader, leader, ready = row[13:20]
+                # Keep the old expected count as a fallback on versions where
+                # the actual regular count is unavailable. Zero is meaningful.
+                extras = list(row[20:]) + [None] * 5
+                command, at_front, battle, organization, current = extras[:5]
+                count = _f(current)
+                item.update(mobilizing=_flag(pending), regular=count if count is not None else _f(strength),
+                            expected_regular=_f(strength), conscripts=_f(reserve),
+                            raised=_flag(raised), can_mobilize=_flag(up), can_demobilize=_flag(down),
+                            can_raise=_flag(call), traveling=_flag(traveling), travel_days=_f(days),
+                            invasion=_flag(assigned), target=_label(target), invader=_label(invader),
+                            general=_label(leader), fully_mobilized=_flag(ready), has_commander=_flag(command),
+                            at_front=_flag(at_front), in_battle=_flag(battle), organization=_f(organization))
+            records.append(item)
+        return records
 
     def _formation_path(self, index: int, fleets: bool = False) -> list:
         return [(FLEETS if fleets else ARMIES, index)]
@@ -117,8 +156,25 @@ class Coverage(Actions):
         if cmd not in FORMATION_COMMANDS:
             raise ValueError(f"cmd 取 {list(FORMATION_COMMANDS)}")
         path = self._formation_path(index, fleets)
-        name = f"{plain(self._probe('MilitaryFormation.GetNameNoFormatting', path) or index)}：{cmd}"
+        formation = _label(self._probe("MilitaryFormation.GetNameNoFormatting", path))
+        name = f"{formation or index}：{cmd}"
         stmt, exprs = FORMATION_COMMANDS[cmd]
+        if cmd in ("Mobilize", "Demobilize", "RaiseConscripts"):
+            if not formation:
+                return ActionResult(False, name, "无法定位编队", status=ActionStatus.BLOCKED)
+            def probe():
+                # Reordering or a missing command probe does not prove success.
+                if _label(self._probe("MilitaryFormation.GetNameNoFormatting", path)) != formation:
+                    return None
+                if cmd == "RaiseConscripts":
+                    return _flag(self._probe("MilitaryFormation.HasRaisedConscripts", path))
+                values = [_flag(v) for v in self.b.read_many(exprs, path)]
+                if True in values:
+                    return cmd == "Mobilize"
+                if all(v is False for v in values):
+                    return cmd == "Demobilize"
+                return None
+            return self._run(name, stmt, probe, lambda done: done is True, path=path)
         if cmd == "Disband":
             before = [f["name"] for f in self.formations(fleets)]
             return self._run(name, stmt, lambda: [f["name"] for f in self.formations(fleets)],
@@ -170,6 +226,16 @@ class Coverage(Actions):
             return self._run(name, stmts[cmd],
                              lambda: [self._probe("MilitaryFormationUnitEntry.IsDefaultType", path)], None,
                              path=path)
+        if cmd == "UpgradeRegular":
+            # The command is a toggle. The old type's count can stay unchanged
+            # for several weeks, while the upgrade flag changes immediately.
+            kind = self._probe("MilitaryFormationUnitEntry.GetUnitType.GetNameNoFormatting", path)
+            def upgrading():
+                fields = ["MilitaryFormationUnitEntry.GetUnitType.GetNameNoFormatting", UPGRADING]
+                rows = self.b.rows("MilitaryFormation.GetCombatUnitEntries", fields, path=path[:1])
+                matches = [_flag(v) for t, v in rows if kind and _label(t) == plain(kind)]
+                return matches[0] if len(matches) == 1 else None
+            return self._run(name, stmts[cmd], upgrading, lambda value: value is True, path=path)
         return self._run(name, stmts[cmd], current, None, path=path)
 
     def unit_group_action(self, index: int, group: int, cmd: str = "UpgradeGroup",
@@ -585,12 +651,51 @@ class Coverage(Actions):
 
     def invasions(self, war: int) -> list[dict[str, Any]]:
         """战争中的入侵（War.GetInvasions）。"""
-        path = [(f"{PLAYER_MUT}.AccessWars", war)]
-        return [{"index": i, "state": plain(s), "invader": plain(c)}
-                for i, (s, c) in enumerate(self.b.rows("War.GetInvasions",
-                                                       ["Invasion.GetTargetState.GetNameNoFormatting",
-                                                        "Invasion.GetInvaderCountry.GetNameNoFormatting"],
-                                                       path=path))]
+        fields = ["Invasion.GetTargetState.GetNameNoFormatting", "Invasion.GetInvaderCountry.GetNameNoFormatting",
+                  "Invasion.GetInvadedCountry.IsLocalPlayer", "Invasion.HasEnded", "Invasion.IsNavalInvasion",
+                  "Invasion.GetProgress|3", "Invasion.GetLandingProgress|3",
+                  "IsDataModelEmpty(Invasion.GetActiveLandBattles)",
+                  "Invasion.GetNumInvadingArmiesUnits", "Invasion.GetNumDefendingArmiesUnits"]
+        out = []
+        for index, values in enumerate(self.b.rows("War.GetInvasions", fields, path=[(WARS, war)])):
+            state, country, mine, ended, naval, progress, landing, quiet = values[:8]
+            attacking, defending = [_f(x) for x in (list(values[8:]) + [None, None])[:2]]
+            item = dict(index=index, state=_label(state), invader=_label(country), targeted=_flag(mine),
+                        ended=_flag(ended), naval=_flag(naval), progress=_f(progress), landing=_f(landing),
+                        attacking_units=attacking, defending_units=defending,
+                        fighting=quiet == "0" if quiet in ("0", "1") else None)
+            if item["targeted"] and item["ended"] is False:
+                path = [(WARS, war), ("War.GetInvasions", index)]
+                item["defenders"] = self._defenders(path, False)
+                if attacking is None:
+                    try:
+                        attackers = self.b.rows("Invasion.GetInvadingArmies",
+                                                ["MilitaryFormation.GetNumRegulars", "MilitaryFormation.GetNumConscripts"],
+                                                path=path)
+                        sizes = [_f(count) for row in attackers for count in row]
+                        if sizes and all(v is not None and v >= 0 for v in sizes):
+                            item["attacking_units"] = sum(sizes)
+                    except GameError:
+                        pass  # A known landing may still need an initial guard.
+                fields_army = ["MilitaryFormation.GetNameNoFormatting",
+                               "IsValid(Invasion.DeployArmyToDefend(MilitaryFormation.Self))",
+                               "IsRedundant(Invasion.DeployArmyToDefend(MilitaryFormation.Self))"]
+                try:
+                    armies = self.b.rows(ARMIES, fields_army, path=path)
+                except GameError:
+                    armies = []  # No verified deployable unit for this invasion.
+                item["eligible"] = [_label(n) for n, v, r in armies if v == "1" and r == "0" and _label(n)]
+                item["assigned"] = [_label(n) for n, v, r in armies if r == "1" and _label(n)]
+            out.append(item)
+        return out
+
+    def _defenders(self, path, fleets):
+        kind = "Invasion.GetDefendingFleets" if fleets else "Invasion.GetDefendingArmies"
+        try:
+            names = [_label(name) for name, in self.b.rows(kind, ["MilitaryFormation.GetNameNoFormatting"], path=path)]
+        except GameError:
+            return None
+        return sorted(names) if all(names) else None
 
     def invasion_action(self, war: int, index: int, cmd: str, formation: int = -1,
                         fleets: bool = False) -> ActionResult:
@@ -600,8 +705,26 @@ class Coverage(Actions):
         if cmd in ("DeployArmyToDefend", "DeployFleetToDefend"):
             if formation < 0:
                 raise ValueError(f"{cmd} 需要 formation 序号")
-            path = path + [(FLEETS if fleets else ARMIES, formation)]
+            if fleets != (cmd == "DeployFleetToDefend"):
+                raise ValueError("编队类型与防御命令不匹配")
+            target = path + [(FLEETS if fleets else ARMIES, formation)]
+            name = _label(self._probe("MilitaryFormation.GetNameNoFormatting", target))
+            if not name:
+                return ActionResult(False, cmd, "无法定位编队", status=ActionStatus.BLOCKED)
             stmt = f"Invasion.{cmd}(MilitaryFormation.Self)"
+            def deployed():
+                # The defense roster contains arrivals only. The game's own
+                # selected-item test becomes true as soon as the order is set.
+                if _label(self._probe("MilitaryFormation.GetNameNoFormatting", target)) != name:
+                    return None
+                selected = _flag(self._probe(f"IsRedundant({stmt})", target))
+                if selected is True:
+                    return True
+                defenders = self._defenders(path, fleets)
+                if defenders is not None and name in defenders:
+                    return True
+                return False if selected is False else None
+            return self._run(f"{name} 防御入侵 {index}", stmt, deployed, lambda value: value is True, path=target)
         else:
             stmt = f"Invasion.{cmd}"
         name = f"入侵 {index}：{cmd}"

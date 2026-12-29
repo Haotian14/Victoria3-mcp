@@ -14,8 +14,8 @@ from __future__ import annotations
 from math import isfinite
 
 from agent.observe import Snapshot
-from agent.strategy.config import Decision, profile
-from agent.strategy import budget
+from agent.strategy.config import Decision, cfg, profile
+from agent.strategy import budget, economy, industry, materials
 
 DEFAULT_KEYS = (
     "building_textile_mill", "building_furniture_manufactory", "building_glassworks",
@@ -61,6 +61,8 @@ def weekly_reservation(snap: Snapshot, decision: Decision) -> float | None:
     if earnings is None or quoted is None or any(x is None for x in expenses):
         return None
     stress = (sum(expenses) + max(0.0, -earnings)) * 1.25
+    if decision.args.get("startup") and quoted > 0 and isfinite(stress):
+        return max(stress, quoted)  # zero jobs today, reserve for full staffing
     return max(stress, quoted) if stress > 0 and isfinite(stress) else None
 
 
@@ -149,3 +151,78 @@ def candidates(snap: Snapshot) -> list[Decision]:
         decision.why += f"；压力预留 {quote:,.0f}/周（估算，非未来支出上限）"
         out.append(decision)
     return out
+
+
+def startup(gd, world, facts, memory):
+    """Temporarily seed one dormant upstream plant, subject to normal subsidy limits."""
+    spec = profile(world).get("subsidies", {})
+    active = False
+    for item in memory.startup_subsidies.values():
+        state = world.state(item["state"])
+        row = state.buildings.get(item["building"]) if state else None
+        if not row or not row.subsidized:
+            continue
+        active = True
+        market = world.prices.get(item["good"], {})
+        profitable = (row.financials_complete and row.profit > 0 and (market.get("buy") or 0) > 1)
+        if profitable and item["good"] in ("steel", "sulfur") and item["good"] in spec.get("startup", {}):
+            # Temporary exports can create orders before even one domestic
+            # consumer has adopted the new method. Only exit *early* once we
+            # can see a staffed buyer, or when the time/budget limits bite.
+            buyer = spec["startup"][item["good"]][1]
+            profitable = any(
+                not s.isolated and (b := s.buildings.get(buyer)) and b.levels
+                and _amount(b.employment) is not None and b.employment >= .5
+                and any(gd.pms.get(pm, {}).get("inputs", {}).get(item["good"], 0) > 0 for pm in b.current_pms)
+                for s in world.states)
+        expired = facts.month - item["month"] >= spec.get("startup_months", 6)
+        excessive = (_total(world) or 0) > (world.country.get("income") or 0) * spec.get("max_total_share", .015)
+        if profitable or expired or excessive:
+            yield Decision("subsidy", dict(state=state.id, building=item["building"], on=False),
+                           f"{item['good']} 已有实际需求并盈利" if profitable else "试产到期或超额，停止补贴")
+    if active or not spec.get("startup") or world.wars or world.threatened or facts.treasury.emergency:
+        return
+    laws = {law.key for law in world.laws.values()}
+    producers = cfg()["construction"]["supply_chains"]["producers"]
+    for good, (tech, buyer) in spec["startup"].items():
+        if tech not in world.researched or not any(
+                b and b.levels and not s.isolated for s in world.states if (b := s.buildings.get(buyer))):
+            continue
+        market = world.prices.get(good, {})
+        orders = [_amount(market.get(k)) for k in ("buy", "sell")]
+        if any(v is None or v >= 2 for v in orders):
+            continue
+        batch = industry.startup_batch(gd, world, good, buyer, world.researched, laws, memory.blocked)
+        if batch == 0:
+            continue
+        key = producers[good]
+        locations = [(s, row) for s in world.states if (row := s.buildings.get(key)) and row.levels]
+        if not locations or any(row.subsidized or row.queued for _, row in locations):
+            continue
+        methods = gd.pmgs[gd.buildings[key]["pmgs"][0]]["pms"]
+        unlocked = [gd.pms[pm] for pm in methods if economy.pm_unlocked(gd, pm, world.researched, laws)]
+        if not unlocked:
+            continue
+        for s, row in sorted(locations, key=lambda pair: pair[1].levels):
+            if (not s.incorporated or s.isolated or row.levels > 2 or not row.can_subsidize
+                    or not row.financials_complete or row.employment is None or row.employment > .15
+                    or memory.blocked.get(f"subsidy:{s.id}:{key}:True", 0) > facts.month):
+                continue
+            if batch is not None:
+                possible = industry.full_supply(gd, world, good, row, world.researched, laws)
+                limit = profile(world)["industrialization"]["input_buy_sell_limit"]
+                if not possible or orders[0] + batch > limit * possible:
+                    continue
+            # At this staffing level today's wage bill understates the risk.
+            # Price full output inputs, plus a per-level payroll contingency.
+            current = materials.current_method(gd, row, methods[0])
+            method = gd.pms[current] if current else unlocked[0]
+            inputs = {g: q * row.levels for g, q in method["inputs"].items() if q > 0}
+            if materials.risk(world, inputs, {}):
+                continue
+            full = max(sum(q * (world.prices.get(g, {}).get("price") or gd.goods[g]["cost"])
+                           for g, q in pm["inputs"].items()) for pm in unlocked)
+            quote = row.levels * (full + 1000)
+            args = dict(state=s.id, building=key, on=True, startup=good, weekly_reservation=quote)
+            yield Decision("subsidy", args, f"{s.name} 试产 {good}，下游 {buyer} 已可用，最多 {spec['startup_months']} 月")
+            break

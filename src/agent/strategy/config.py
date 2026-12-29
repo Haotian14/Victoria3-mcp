@@ -11,9 +11,13 @@ from typing import Any
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
 
+def strategy_file():
+    return os.environ.get("V3MCP_STRATEGY") or os.path.join(DATA, "strategy.json")
+
+
 @lru_cache(maxsize=1)
 def cfg() -> dict[str, Any]:
-    with open(os.path.join(DATA, "strategy.json"), encoding="utf-8") as f:
+    with open(strategy_file(), encoding="utf-8-sig") as f:
         return json.load(f)
 
 

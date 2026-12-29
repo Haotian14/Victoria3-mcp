@@ -19,6 +19,9 @@ def test_mcp_schema_survives_manual_action_wrapper():
     assert action["properties"]["state"]["type"] == "integer"
     assert "params" in action["properties"]
     assert tools["play"].input_schema["properties"]["months"]["type"] == "integer"
+    assert tools["new_game"].input_schema["properties"]["tag"]["default"] == "CHI"
+    assert tools["new_game"].input_schema["properties"]["restart"]["default"] is False
+    assert set(tools["checkpoint"].input_schema["required"]) == {"date", "label"}
 
 
 @pytest.mark.parametrize("running,restart,resets", [(True, False, 0), (True, True, 1), (False, False, 1)])
@@ -31,6 +34,34 @@ def test_attach_keeps_session_but_restart_resets(monkeypatch, running, restart, 
     monkeypatch.setattr(server, "wait_in_game", lambda *args: None)
     assert server.launch_game(restart=restart)["ok"]
     assert calls == ["reset"] * resets
+
+
+def test_new_campaign_does_not_replace_a_running_game_implicitly(monkeypatch):
+    monkeypatch.setattr(server, "sessions", SimpleNamespace(write=nullcontext))
+    monkeypatch.setattr(server, "running", lambda: True)
+    monkeypatch.setattr(server.gamedata, "validate_installed_version", lambda: None)
+    monkeypatch.setattr(server, "launch", lambda **kw: pytest.fail("unexpected restart"))
+    assert not server.new_game()["ok"]
+    with pytest.raises(ValueError):
+        server.new_game("CHI -skip", restart=True)
+
+
+@pytest.mark.parametrize("tag,date,ok", [
+    ("CHI", "1836.1.1", True), ("GBR", "1836.1.1", False), ("CHI", "1837.1.1", False),
+])
+def test_native_start_pauses_and_verifies_the_player_and_date(monkeypatch, tag, date, ok):
+    calls = []
+    monkeypatch.setattr(server, "sessions", SimpleNamespace(write=nullcontext, reset=lambda: calls.append("reset")))
+    monkeypatch.setattr(server.gamedata, "validate_installed_version", lambda: None)
+    monkeypatch.setattr(server, "running", lambda: True)
+    monkeypatch.setattr(server, "launch", lambda **kw: calls.append(kw))
+    monkeypatch.setattr(server, "wait_in_game", lambda b, timeout: calls.append("ready"))
+    monkeypatch.setattr(server.Clock, "pause", lambda self: calls.append("pause"))
+    monkeypatch.setattr(server.observe, "country", lambda b:
+                        ("大清", {"tag": tag}, "Low", None, server.Date.parse(date)))
+    result = server.new_game("chi", restart=True)
+    assert result["ok"] == ok
+    assert calls == [dict(new_tag="CHI", restart=True, autosave="yearly"), "reset", "ready", "pause"]
 
 
 def test_cli_returns_failure_for_incomplete_run(monkeypatch, capsys):

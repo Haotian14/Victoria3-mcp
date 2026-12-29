@@ -41,7 +41,42 @@ def action_block(snap: Snapshot, d: Decision, fragile_unity: int | None = None) 
     return ""
 
 
-def decide(snap: Snapshot, facts=None) -> Decision | None:
+def development_tax(snap, facts, last_change, ceiling):
+    """A reversible, one-band response to a sustained funding constraint."""
+    c = snap.country
+    spec = profile(snap).get("development_tax")
+    if not spec or not facts or not facts.funding or ceiling not in TAX_LEVELS[2:]:
+        return None
+    f = facts.funding
+    sol, pop, radicals = c.get("sol"), c.get("population"), c.get("radicals")
+    grain = snap.prices.get("grain", {})
+    if not sol or not pop or radicals is None or not grain.get("base") or not grain.get("price"):
+        return None
+    leg = c.get("legitimacy") or 0
+    radical_share = radicals / pop
+    grain_ratio = grain["price"] / grain["base"]
+    relief = (sol < spec["relief_sol"] or radical_share > spec["max_radical_share"] + .02 or
+              leg < 55 or grain_ratio > spec["max_grain_price"] + .1 or any(s.famine for s in snap.states))
+    if snap.tax_level == "Medium" and not relief:
+        if (last_change is not None and facts.month - last_change < spec["review_months"]
+                or facts.treasury.balance < .12 * c["income"]):
+            return "hold"
+    if (snap.tax_level != "Low" or relief or sol < spec["min_sol"] or leg < spec["min_legitimacy"]
+            or radical_share > spec["max_radical_share"] or grain_ratio > spec["max_grain_price"]
+            or facts.sol_change < -.1 or facts.radical_change > .002 * pop
+            or (last_change is not None and facts.month - last_change < spec["review_months"])
+            or getattr(snap, "wars", None) or getattr(snap, "threatened", False)):
+        return None
+    # Do not ask people to pay for idle construction, a transient cash
+    # fluctuation or a program which still has plenty of unused reserves.
+    constrained = (f.current and f.utilization > .97 and f.gap < f.current * .1
+                   and f.public_flow < f.planned_public * f.unit and facts.treasury.balance < 0)
+    if constrained and (c.get("queue_private") or 0) > 0 and f.private_points > 0:
+        return Decision("set_tax", {"level": "Medium"}, "施工满载且持续支出超过正常收入，民生允许恢复中税")
+    return None
+
+
+def decide(snap: Snapshot, facts=None, last_change=None) -> Decision | None:
     c, level = snap.country, snap.tax_level
     if level not in TAX_LEVELS:
         return None
@@ -57,6 +92,11 @@ def decide(snap: Snapshot, facts=None) -> Decision | None:
         if treasury.balance < 0 and i < TAX_LEVELS.index(ceiling) and leg >= (62 if i >= 2 else 60):
             return Decision("set_tax", {"level": TAX_LEVELS[i+1]}, "现金跑道不足，避免借贷")
         return None
+    development = development_tax(snap, facts, last_change, ceiling)
+    if development == "hold":
+        return None
+    if development:
+        return development
     income = c.get("income") or 0
     distressed = facts.distress if facts else (c.get("sol") or 99) < 9
     if i > 1 and income > 0 and (distressed or treasury.balance > .10 * income or 45 <= leg < 50):

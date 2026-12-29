@@ -22,10 +22,20 @@ class Memory:
     fiscal_history: list[dict[str, Any]] = field(default_factory=list)
     label: str = ""
     last_law_stall_month: int | None = None
+    last_tax_change: int | None = None
+    startup_subsidies: dict[str, dict] = field(default_factory=dict)
+    journal: dict[str, Any] = field(default_factory=dict)
+    journal_updates: list[dict[str, Any]] = field(default_factory=list)
     last_step_date: str | None = None
     last_step_result: dict[str, Any] | None = None
     step_in_progress: str | None = None
     last_observed_date: str | None = None
+    # Once decisions are confirmed, the only remaining work for this month
+    # is advancing the clock. A transport error must not cause a second plan.
+    advance_to: str | None = None
+    interrupt_in_progress: str | None = None
+    unconfirmed: dict[str, Any] | None = None
+    action_log: list[dict[str, Any]] = field(default_factory=list)
 
     failures: dict[str, int] = field(default_factory=dict)
     previous: dict[str, Any] = field(default_factory=dict)
@@ -41,9 +51,18 @@ class Memory:
     def remember(self, item, result, month):
         kind, key = item.kind, item.key
         status = result.status
+        if kind == "request_embassy" and status != ActionStatus.UNKNOWN:
+            self.blocked["recognition:request"] = month + 6
+            if status in (ActionStatus.APPLIED, ActionStatus.NOOP):
+                # The treaty script imposes a ten-year cooldown per source.
+                self.blocked[key] = month + 120
+            elif status == ActionStatus.BLOCKED:
+                self.blocked[key] = month + 12
         if status == ActionStatus.REJECTED:
             self.failures[key] = self.failures.get(key, 0) + 1
             delay = 6
+            if kind == "request_embassy":
+                delay = min(120, 24 * 2 ** min(3, self.failures[key] - 1))
             if kind in ("enact_law", "law_commitment"):
                 delay = min(48, (3 if kind == "enact_law" else 6) * 2 ** min(3, self.failures[key]))
             if kind == "law_commitment":
@@ -55,6 +74,17 @@ class Memory:
             if kind not in ("pause", "resume", "event"):
                 self.blocked[key] = month + delay
         if status == ActionStatus.APPLIED:
+            if kind == "set_tax":
+                self.last_tax_change = month
+            if kind == "subsidy":
+                args = item.args
+                identity = f"{args['state']}:{args['building']}"
+                if not args["on"]:
+                    if self.startup_subsidies.pop(identity, None):
+                        self.blocked[f"subsidy:{identity}:True"] = month + 12
+                elif args.get("startup"):
+                    self.startup_subsidies[identity] = dict(good=args["startup"], month=month,
+                                                            state=args["state"], building=args["building"])
             self.failures.pop(key, None)
             cooldown = {"set_pm": 24, "trade_policy": 4, "subsidy": 6,
                         "reform_government": cfg()["politics"]["reform_cooldown_months"],

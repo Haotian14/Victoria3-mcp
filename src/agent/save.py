@@ -13,9 +13,13 @@
 from __future__ import annotations
 
 import io
+import os
 import re
+import shutil
+import tempfile
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from agent import pdx
@@ -85,6 +89,45 @@ def peek_meta(path: str, size: int = 8192) -> dict[str, Any]:
         if m:
             out[key] = m.group(1)
     return out
+
+
+def archive_autosave(directory: Path, label: str, *, date: str, country: str, version: str,
+                     source: str = "autosave") -> dict[str, Any]:
+    """Keep a separate copy of a completed game save, never a modified gamestate."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", label):
+        raise ValueError("存档标签仅限 1–64 个英文字母、数字、下划线或短横线")
+    if source not in ("autosave", "autosave_exit"):
+        raise ValueError("只支持游戏自动存档或退出存档")
+    original = directory / f"{source}.v3"
+    dest = directory / f"v3mcp_{label}.v3"
+    if dest.exists():
+        raise FileExistsError(f"{dest.name} 已存在，不覆盖")
+    if original.is_symlink() or not original.is_file():
+        raise SaveFormatError("尚无可用的本地自动存档")
+    before = original.stat()
+    meta = peek_meta(original)
+    if not date or not country or not version or any(meta.get(k) != v for k, v in
+            (("game_date", date), ("name", country), ("version", version))):
+        raise SaveFormatError(f"自动存档与目标日期、国家或版本不符：{meta}")
+    # Publish a finished independent copy with no replacement, even if another
+    # writer claims the label while we are copying. Windows rename is exclusive.
+    # POSIX rename can overwrite, so link the temporary copy on those systems.
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as tmp:
+        pending = Path(tmp.name)
+    try:
+        shutil.copyfile(original, pending)
+        after = original.stat()
+        if (before.st_mtime_ns != after.st_mtime_ns or before.st_ino != after.st_ino
+                or before.st_size != after.st_size or pending.stat().st_size != before.st_size
+                or peek_meta(pending) != meta):
+            raise SaveFormatError("存档仍在写入或轮换，未创建副本")
+        if os.name == "nt":
+            os.rename(pending, dest)
+        else:
+            os.link(pending, dest)
+    finally:
+        pending.unlink(missing_ok=True)
+    return {"ok": True, "save": dest.stem, "path": str(dest), "source": source, **meta}
 
 
 def load(path: str) -> dict[str, Any]:

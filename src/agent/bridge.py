@@ -99,10 +99,10 @@ class Bridge:
     def _request(self, method: str, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             r = self._client.request(method, f"{self.url}{path}", params=params)
-        except httpx.ConnectError as exc:
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             raise BridgeError(f"连不上桥接层 {self.url}：游戏是否已用 scripts/launch.ps1 启动？（{exc}）") from exc
-        except httpx.ReadTimeout as exc:
-            raise BridgeError(f"桥接层超时（{path}）。动作可能已下发，先读一次状态再决定，不要重发。") from exc
+        except httpx.TransportError as exc:
+            raise BridgeError(f"桥接层传输中断（{path}，{exc}）。动作可能已下发，先核对状态，不要重发。") from exc
         try:
             payload = r.json()
         except ValueError as exc:

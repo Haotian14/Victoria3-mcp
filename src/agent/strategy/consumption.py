@@ -67,12 +67,10 @@ def candidates(snap: Snapshot, *, facts=None) -> list[Decision]:
         return []
     if waste is None or waste > float(spec.get("max_tax_waste", 0.12)) or authority is None:
         return []
-    cost = float(spec.get("cost_per_good", 100))
     buffer = float(spec.get("min_authority_buffer", 100))
-    if authority < cost + buffer:
-        return []
     for goods in order:
-        if goods in taxed:
+        cost = spec.get("authority_costs", {}).get(goods, spec.get("cost_per_good", 100))
+        if goods in taxed or authority < cost + buffer:
             continue
         return [Decision("toggle_consumption_tax", {"goods": goods, "on": True},
                          f"开征消费税 {goods}（权威 {authority:.0f}，每项约 {cost:.0f}，"

@@ -33,6 +33,8 @@ def world(monkeypatch):
             self.bridge = bridge
         def pause(self):
             pass
+        def paused(self):
+            return True
     monkeypatch.setattr(session, "Clock", Clock)
     return value
 
@@ -271,3 +273,175 @@ def test_checkpoint_records_latest_date_and_omits_bulk_telemetry(world, tmp_path
     previous_id = saved["id"]
     service.step()
     assert service.state["id"] != previous_id
+
+
+@pytest.mark.parametrize("pending", ["step_in_progress", "interrupt_in_progress", "manual"])
+def test_safe_clock_recovery_refuses_pending_batches(world, tmp_path, pending):
+    service = session.SessionService(world, tmp_path)
+    memory, date = service._bind()
+    if pending != "manual":
+        setattr(memory, pending, str(date))
+    service._begin("manual" if pending == "manual" else "play")
+    saved = service.control()
+    with pytest.raises(session.RecoveryRequired, match="未核验"):
+        service.resume_clock(saved["id"], saved["generation"], saved["tag"], date)
+    assert service.control() == saved
+
+
+def test_safe_clock_recovery_interrupted_mid_month(world, tmp_path):
+    service = session.SessionService(world, tmp_path)
+    memory, date = service._bind()
+    memory.advance_to = str(date.next_month())
+    service._begin("play")
+    saved = service.control()
+    world.date = Date(1836, 1, 22)
+    args = (saved["id"], saved["generation"], saved["tag"])
+    with pytest.raises(session.RecoveryRequired):
+        service.resume_clock(*args, Date(1836, 3, 1))
+    service.resume_clock(*args, world.date)
+    assert service.control()["operation"] is None
+    assert service.control()["memory"]["advance_to"] == "1836.2.1"
+
+
+@pytest.mark.parametrize("operation", ["play", None])
+@pytest.mark.parametrize("day", [1, 2])
+def test_recovery_seals_reached_year_boundary_before_archiving(world, tmp_path, operation, day):
+    world.date = Date(1836, 12, 1)
+    service = session.SessionService(world, tmp_path)
+    memory, date = service._bind()
+    memory.advance_to = "1837.1.1"
+    memory.last_step_date = str(date)
+    memory.last_step_result = {"date": str(date)}
+    world.date = Date(1837, 1, day)
+    # A cooperative stop may already have persisted the final observation.
+    if not operation:
+        memory.last_observed_date = str(world.date)
+    service._begin(operation)
+    saved = service.control()
+    service.resume_clock(saved["id"], saved["generation"], saved["tag"], world.date)
+    after = service.control()
+    assert after["operation"] is None and after["last_date"] == str(world.date)
+    assert after["memory"]["last_observed_date"] == str(world.date)
+    assert after["memory"]["last_step_date"] == str(date)
+    assert after["memory"]["advance_to"] is None
+
+
+@pytest.mark.parametrize("change", ["process", "country", "day", "clock"])
+def test_recovery_race_never_replaces_control(world, tmp_path, monkeypatch, change):
+    service = session.SessionService(world, tmp_path)
+    memory, date = service._bind()
+    memory.advance_to = str(date.next_month())
+    service._begin("play")
+    saved = service.control()
+    if change == "process":
+        world.pid += 1
+    if change == "country":
+        world.tag = "PRU"
+    if change == "day":
+        world.date = Date(1836, 1, 2)
+    if change == "clock":
+        monkeypatch.setattr(session.Clock, "paused", lambda _: False)
+    with pytest.raises(session.RecoveryRequired):
+        service.resume_clock(saved["id"], saved["generation"], saved["tag"], date)
+    assert service.control() == saved
+
+
+def test_midmonth_recovery_allows_only_remaining_clock_advance(world, tmp_path, monkeypatch):
+    calls = []
+    install_step(monkeypatch, calls)
+    service = session.SessionService(world, tmp_path)
+    service.step()
+    service.memory.advance_to = "1836.2.1"
+    service._begin("play")
+    saved = service.control()
+    world.date = Date(1836, 1, 22)
+    service.resume_clock(saved["id"], saved["generation"], saved["tag"], world.date)
+    with pytest.raises(session.RecoveryRequired):
+        service.step()
+    with pytest.raises(session.RecoveryRequired):
+        service.mutation(lambda: pytest.fail("must not send an action"))()
+    with pytest.raises(session.RecoveryRequired):
+        service.play(1, act=False)
+    assert calls == [Date(1836, 1, 1)]
+    assert service.control()["memory"]["last_step_result"]["date"] == "1836.1.1"
+
+
+def test_restore_control_rebinds_after_verified_load_and_preserves_cooldowns(world, tmp_path):
+    service = session.SessionService(world, tmp_path)
+    memory, date = service._bind()
+    memory.blocked = {"reform": 22222}
+    session.actions._ANSWERED[55] = 2
+    service._save()
+    saved = service.control()
+    service.reset()
+    world.pid += 1
+    service.restore_control(saved)
+    assert service.control()["generation"] != saved["generation"]
+    assert service.memory.blocked == saved["memory"]["blocked"]
+    assert session.actions._ANSWERED == {55: 2}
+    world.date = date.next_month()
+    with pytest.raises(session.RecoveryRequired):
+        service.restore_control(saved)
+
+
+@pytest.mark.parametrize("block", ["sent", "other", "earlier", "existing", "none"])
+def test_legacy_unsent_draft_needs_unambiguous_evidence(world, tmp_path, monkeypatch, block):
+    from types import SimpleNamespace
+    service = session.SessionService(world, tmp_path)
+    mem, date = service._bind()
+    mem.step_in_progress = str(date)
+    service._begin("play")
+    state = service.control()
+    law = "law_mercantilism"
+    key = "commit:SPA:" + law
+    report = dict(start=str(date), end=str(date), actions={"law_commitment": {"unknown": 1}},
+                  stopped=f"出错：ExecutionUncertain: ✗ {key} 成对执行失败，第二步失败：TreatyDraft.GetSelectedOffers 下标越界")
+    if block == "earlier":
+        report["actions"]["build"] = {"applied": 1}
+    if block == "sent":
+        report["stopped"] = "出错：ExecutionUncertain: " + key + " SendProposal 未确认"
+    item = SimpleNamespace(kind="law_commitment", key="different" if block == "other" else key, args={"law": law})
+    snap = SimpleNamespace(country=dict(tag=world.tag), date=date, commitments=[1] if block == "existing" else [])
+    monkeypatch.setattr(service, "advise", lambda: (snap, SimpleNamespace(approved=[item], facts=SimpleNamespace(month=120))))
+    monkeypatch.setattr(session.Clock, "paused", lambda self: True, raising=False)
+    result = service.reconcile_draft(report, state["id"], state["generation"], state["tag"], date)
+    if block == "none":
+        assert result == key and service.control()["operation"] is None
+        assert service.control()["memory"]["blocked"][key] > 120
+    else:
+        assert not result and service.control() == state
+
+
+def test_pinned_world_refuses_external_change_before_overwriting_evidence(world, tmp_path, monkeypatch):
+    service = session.SessionService(world, tmp_path)
+    _, date = service._bind()
+    monkeypatch.setattr(session.Clock, "paused", lambda self: True, raising=False)
+    original = service.control()
+    with service.expect(original["id"], original["generation"], original["tag"], date):
+        service._bind()
+        world.pid += 3
+        with pytest.raises(session.RecoveryRequired):
+            service._bind()
+    assert service.control() == original
+
+
+def test_confirmed_partial_month_is_not_replayed(world, tmp_path, monkeypatch):
+    from pipeline_support import snapshot
+    service = session.SessionService(world, tmp_path)
+    mem, date = service._bind()
+    mem.step_in_progress = str(date)
+    mem.unconfirmed = dict(key="tax", kind="set_tax", args=dict(level="Low"), date=str(date), tag=world.tag)
+    mem.tally(session.actions.ActionResult(False, "tax", status="unknown"), "set_tax")
+    service._begin("play")
+    state = service.control()
+    monkeypatch.setattr(session.Clock, "paused", lambda self: True, raising=False)
+    monkeypatch.setattr(session.observe, "snapshot", lambda *a, **kw: snapshot(tag=world.tag))
+    args = state["id"], state["generation"], state["tag"], date
+    monkeypatch.setattr(session.readback, "confirmed", lambda *_: False)
+    assert service.reconcile_pending(*args) == ""
+    assert service.control() == state
+    monkeypatch.setattr(session.readback, "confirmed", lambda *_: True)
+    assert service.reconcile_pending(*args) == "tax"
+    assert service.memory.advance_to == "1836.2.1" and not service.memory.unconfirmed
+    assert service.memory.outcome_counts["set_tax"] == {"unknown": 0, "applied": 1}
+    assert service.step()["reused"]

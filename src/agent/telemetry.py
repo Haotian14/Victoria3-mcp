@@ -1,5 +1,6 @@
 """Read-only run telemetry."""
 from typing import Any
+from collections import Counter
 from agent import observe
 from agent.memory import Memory
 
@@ -10,10 +11,27 @@ METRICS = ("gdp", "money", "balance", "income", "expenses", "construction", "con
            "military_wages", "military_goods", "subsidies", "construction_goods",
            "government_construction_goods", "government_wages", "government_goods",
            "institutions", "army_size", "construction_paused", "trade_subventions", "rank", "rank_name",
-           "loan_penalty", "opium_conceded", "fragile_unity", "government_construction_used",
+           "loan_penalty", "opium_conceded", "opium_penalty", "opium_target", "lost_opium_wars", "influence", "conflict",
+           "fragile_unity", "government_construction_used",
            "private_construction_used", "legitimacy", "queue_government", "queue_private", "tax_waste", "authority",
+           "authority_base", "authority_mult", "authority_income",
            "bureaucracy", "bureaucracy_income", "institution_level_cost", "government_dividends", "investment_income",
+           "investment_pool", "investment_pool_change", "private_allocation",
            "innovation", "innovation_cap", "radicals", "loyalists", "research_status")
+
+
+def expansion_review(plan):
+    """Separate candidate generation, ledger admission and game receipts."""
+    def sector(action):
+        return (action.kind in ("build", "set_pm")
+                and action.args.get("building") == "building_construction_sector")
+
+    approved = [action for action in plan.approved if sector(action)]
+    failures = [r for r in plan.rejected if sector(r.candidate)]
+    counts = Counter((r.candidate.kind, r.code) for r in failures)
+    return dict(approved=[a.key for a in approved],
+                rejected={f"{kind}/{code}": n for (kind, code), n in counts.items()},
+                first_reason=failures[0].reason if failures else None)
 
 
 def metrics(snap: observe.Snapshot) -> dict[str, Any]:
@@ -22,6 +40,10 @@ def metrics(snap: observe.Snapshot) -> dict[str, Any]:
     gdp, pop = out.get("gdp"), out.get("population")
     if gdp and pop:
         out["gdp_per_capita"] = gdp / pop   # 人均 GDP：GDP 增长可能只是人口/建造堆出来的
+    if out["construction"] and out["construction_used"] is not None:
+        out["construction_utilization"] = out["construction_used"] / out["construction"]
+    if pop and out["radicals"] is not None:
+        out["radical_share"] = out["radicals"] / pop
     out["laws"] = sum(1 for law in snap.laws.values() if law.key)
     igs = {ig.name: ig for ig in snap.igs}
     ind = igs.get("实业家")
@@ -38,8 +60,41 @@ def metrics(snap: observe.Snapshot) -> dict[str, Any]:
                 if row.levels:
                     levels[key] = levels.get(key, 0) + row.levels
         out["building_levels"] = levels
+        out["construction_methods"] = {}
+        for s in snap.states:
+            row = s.buildings.get("building_construction_sector")
+            if row and row.levels and row.current_pms:
+                method = row.current_pms[0]
+                out["construction_methods"][method] = out["construction_methods"].get(method, 0) + row.levels
         out["goods"] = snap.prices
     if isinstance(snap, observe.WorldSnapshot):
+        if snap.private_queue is not None:
+            active = [q for q in snap.private_queue if q.get("under_construction") is True]
+            complete = (len(snap.private_queue) == snap.country.get("queue_private")
+                        and all(q.get("under_construction") is not None for q in snap.private_queue)
+                        and all(q.get("points") is not None for q in active))
+            out["private_projects"] = dict(total=len(snap.private_queue), active=len(active),
+                                           complete=complete, points=sum(q["points"] for q in active) if complete else None)
+        out["wars"] = snap.wars
+        out["rankings"] = {k: snap.country.get(k) for k in ("gdp_ranking", "gdp_per_capita_ranking", "sol_ranking")}
+        out["partner_relations"] = snap.partner_relations
+        out["embassies_received"] = snap.embassy_count
+        out["embassy_requests"] = snap.embassy_requests
+        out["amendments"] = snap.amendments
+        out["plays"] = snap.plays
+        out["invasions"] = snap.invasions
+        out["mobilized"] = sum(row.get("regular") or 0 for row in snap.formations if row.get("mobilized"))
+        out["movements"] = [dict(name=m.get("name"), boosted=m.get("bolstered"),
+                                 radicalism=m.get("radicalism")) for m in snap.movements]
+        out["journal"] = {e["key"]: e["bars"] for e in snap.journal.get("journal_entries", ())
+                          if e.get("bars")}
+        out["journal_progress"] = {e["key"]: {k: e.get(k) for k in ("progress_value", "goal_total", "timeout_days")}
+                                   for e in snap.journal.get("journal_entries", ())
+                                   if e.get("has_progress") or e.get("timeout_days") not in (None, "0")}
+        out["military_upgrades"] = [dict(name=r.get("name"), unit=r.get("type"), count=r.get("regular"))
+                                    for r in snap.army if r.get("upgrading")]
+        out["famine_states"] = [s.name for s in snap.states if s.famine]
+        out["technologies"] = sorted(snap.researched)
         out["tax_waste"], _ = observe.tax_waste_ratio(snap.country.get("tax_waste_amount"), snap.states)
         if out["military_wages"] is not None and out["military_goods"] is not None:
             out["military"] = out["military_wages"] + out["military_goods"]
@@ -70,7 +125,7 @@ def _je_detail(e: dict[str, Any], snap: observe.Snapshot | None = None) -> str:
     elif e["key"] == "je_urbanization_events_2":
         parts.append("农本主义会使其失效")
     elif e["key"] == "je_earn_recognition":
-        parts.append("承认后脆弱的统一也会完成")
+        parts.append("获认可有助于巩固统一")
         if snap is not None:
             econ = snap.laws.get("lawgroup_economic_system")
             if econ and econ.key == "law_traditionalism":

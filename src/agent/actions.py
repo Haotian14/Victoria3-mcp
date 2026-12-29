@@ -15,8 +15,8 @@ from enum import Enum
 from typing import Any, Callable
 
 from agent import gamedata
-from agent.bridge import IGS, PLAYER, PLAYER_MUT, Bridge, BridgeError, GameError, number, plain
-from agent.observe import (STATES, TAX_LEVELS, Snapshot, _name_index, interest_groups,
+from agent.bridge import FIELD_ERROR, IGS, PLAYER, PLAYER_MUT, Bridge, BridgeError, GameError, number, plain
+from agent.observe import (STATES, TAX_LEVELS, Snapshot, _f, _name_index, interest_groups,
                            GOV_QUEUE, PRIVATE_QUEUE, QUEUE_FIELDS, construction_queue as queue_rows)
 
 PM_GROUPS = "Building.AccessProductionMethodGroups"
@@ -57,10 +57,21 @@ JOURNAL_FIELDS = ["JournalEntry.GetType.GetKey", "JournalEntry.GetName", "Journa
                   "JournalEntry.HasProgressBar", "JournalEntry.GetGoalProgressValue",
                   "JournalEntry.GetGoalProgressPercent", "JournalEntry.GetTotalGoalValue",
                   "JournalEntry.GetTimeoutDaysLeft", "JournalEntry.IsProgressing",
-                  "JournalEntry.CanConcludeRegular", "JournalEntry.GetGoalDesc"]
+                  "JournalEntry.CanConcludeRegular", "JournalEntry.GetGoalDesc",
+                  "JournalEntry.GetIDString", "JournalEntry.GetStatusDesc", "JournalEntry.GetReason",
+                  "JournalEntry.GetOnTimeoutTooltip", "JournalEntry.CanTimeOut", "JournalEntry.IsActive"]
 JE_BUTTONS = "JournalEntry.GetScriptedButtons"      # 只含可见的按钮
 JE_BARS = "JournalEntry.GetScriptedProgressBars"    # 脚本进度条（如“赢得认可 0/200”）
+JE_OUTCOMES = "JournalEntry.GetOutcomes"
+OUTCOME_FIELDS = ["JournalEntryOutcome.GetConditionsDesc", "JournalEntryOutcome.GetEffectDesc",
+                  "JournalEntryOutcome.IsTimeout", "JournalEntryOutcome.IsHistorical"]
 BUTTON_CMD = "ScriptedButton.ExecuteEffect"
+BUTTON_FIELDS = ["ScriptedButton.GetName", f"IsValid({BUTTON_CMD})", f"GetDesc({BUTTON_CMD})",
+                 "ScriptedButton.GetCost|0", "ScriptedButton.HasCooldown", "ScriptedButton.IsSelected"]
+
+
+def _journal_text(text):
+    return _label(text).replace("\x16", "").strip()
 DECISIONS = f"{PLAYER_MUT}.GetDecisions"
 DECISION_CMD = f"Decision.TakeDecision({PLAYER})"
 
@@ -103,6 +114,15 @@ WARS = f"{PLAYER_MUT}.AccessWars"
 TREATIES = f"{PLAYER_MUT}.GetInForceTreaties"
 PEACE_FIELDS = ["War.HasActivePeaceDeal", "War.HasActiveWhitePeaceDeal", "War.GetCountryProposingPeace.GetTagName",
                 "War.GetDaysUntilPeaceDealFails"]
+
+
+def _flag(text):
+    """An unsupported field or null UI object is not evidence for a negative."""
+    return text == "1" if text in ("0", "1") else None
+
+
+def _label(text):
+    return plain(text) if text and not text.startswith("\x01") else ""
 # 提议：伪造的 TopFrontend（+0x30 是提议数组，读的时候游戏自己重建）
 TOP_FRONTEND = "0:30:a=0"
 PROPOSALS = "TopFrontend.AccessProposals"
@@ -377,6 +397,12 @@ class Actions:
         非 const 上下文（数据系统没有全部国家的列表，也没有按 tag 取国家的函数，经它拥有的地区取）。"""
         if country.startswith("STATE_"):
             return f"=GetStateRegion('{country}').GetLargestStateOwner"
+        if country in _TAG_REGION:
+            region = _TAG_REGION[country]
+            owner = self.b.read(f"[GetStateRegion('{region}').GetLargestStateOwner.GetTagName]")
+            if _label(owner) != country:
+                # A long campaign may have changed the owner of the cached state.
+                _TAG_REGION.clear()
         if not _TAG_REGION:
             keys = gamedata.state_regions()
             for i in range(0, len(keys), 80):
@@ -437,10 +463,18 @@ class Actions:
 
     def plays(self) -> list[dict[str, Any]]:
         """玩家参与的外交博弈。"""
-        return [{"index": i, "name": plain(n), "initiator": plain(x), "target": plain(t)}
-                for i, (n, x, t) in enumerate(self.b.rows(PLAYS, ["DiplomaticPlay.GetName",
-                                                                    "DiplomaticPlay.GetInitiator.GetNameNoFormatting",
-                                                                    "DiplomaticPlay.GetTarget.GetNameNoFormatting"]))]
+        fields = ["DiplomaticPlay.GetName", "DiplomaticPlay.GetInitiator.GetNameNoFormatting",
+                  "DiplomaticPlay.GetTarget.GetNameNoFormatting", f"DiplomaticPlay.IsTarget({PLAYER}.Self)",
+                  "DiplomaticPlay.GetInitiator.GetTagName", "DiplomaticPlay.GetTarget.GetTagName",
+                  "DiplomaticPlay.GetEscalation",
+                  "DiplomaticPlay.GetTotalNumMobilizedBattalionsForSide(DiplomaticPlay.GetInitiator.Self)",
+                  f"DiplomaticPlay.IsCommittedParticipant({PLAYER}.Self)",
+                  f"DiplomaticPlay.IsInitiatorOrBacker({PLAYER}.Self)",
+                  f"DiplomaticPlay.IsTargetOrBacker({PLAYER}.Self)"]
+        return [dict(index=i, name=_label(n), initiator=_label(x), target=_label(t), targeted=_flag(mine),
+                     initiator_tag=_label(a), target_tag=_label(d), escalation=_f(e), opponent_mobilized=_f(m),
+                     committed=_flag(c), supports_initiator=_flag(back_a), supports_target=_flag(back_d))
+                for i, (n, x, t, mine, a, d, e, m, c, back_a, back_d) in enumerate(self.b.rows(PLAYS, fields))]
 
     def start_play(self, play: str, country: str = "", state: str = "") -> ActionResult:
         """发起外交博弈（国家面板的博弈按钮；界面先弹确认窗口，确认发的就是这条命令）。
@@ -474,31 +508,272 @@ class Actions:
                          f"WarGoal.{cmd}({PLAYER}.Self)", probe, None, path=path)
 
     def wars(self) -> list[dict[str, Any]]:
-        return [{"index": i, "name": plain(n), "peace_offered": p == "1"}
-                for i, (n, p) in enumerate(self.b.rows(WARS, ["War.GetName", "War.HasActivePeaceDeal"]))]
+        p = f"{PLAYER}.Self"
+        fields = ["War.GetName", "War.HasActivePeaceDeal", "War.HasActiveWhitePeaceDeal",
+                  f"War.GetWarSupport({p})|1", "War.AllowsNegotiatedPeace", f"War.IsWarLeader({p})",
+                  f"War.HasProposedWhitePeaceDeal({p})", "War.WouldWhitePeaceDealBeAccepted",
+                  f"War.WouldProposedPeaceDealBeAccepted({p})",
+                  f"IsDataModelEmpty(War.AccessDiplomaticPlay.AccessExecutedWarGoalsAgainst({p}))",
+                  "War.IsInStalemate", f"War.AccessDiplomaticPlay.IsTarget({p})",
+                  "War.AccessDiplomaticPlay.HasExecutedWarGoalsByOccupationTimer",
+                  "War.GetDurationDays",
+                  "War.GetDiplomaticPlay.GetTotalNumMobilizedBattalionsForSide(War.GetAttackerLeader.Self)"]
+        records = []
+        for i, fields_row in enumerate(self.b.rows(WARS, fields)):
+            n, offer, white, support, allowed, leader, draft, likely, acceptable, intact, stalemate, target = fields_row[:12]
+            item = dict(index=i, name=_label(n), peace_offered=_flag(offer), white_peace=_flag(white),
+                        support=_f(support), negotiable=_flag(allowed), leader=_flag(leader),
+                        white_draft=_flag(draft), would_white=_flag(likely), would_accept=_flag(acceptable),
+                        no_losses=_flag(intact), stalemate=_flag(stalemate), targeted=_flag(target),
+                        enforced_by_timer=_flag(fields_row[12]) if len(fields_row) > 12 else None,
+                        duration_days=_f(fields_row[13]) if len(fields_row) > 13 else None,
+                        opponent_mobilized=_f(fields_row[14]) if len(fields_row) > 14 and target == "1" else None)
+            for side in ("Attackers", "Defenders"):
+                try:
+                    team = self.b.rows(f"War.Access{side}", ["WarParticipant.GetCountry.GetTagName",
+                                      "War.GetWarSupport(WarParticipant.GetCountry.Self)|1",
+                                      "WarParticipant.IsPeaceNegotiator"], path=[(WARS, i)])
+                except GameError:
+                    team = []
+                item[side.lower()] = [dict(index=j, tag=_label(tag), support=_f(value), negotiator=_flag(negotiator))
+                                      for j, (tag, value, negotiator) in enumerate(team)]
+            if item["peace_offered"]:
+                by, ratify, approved = self.b.read_many(
+                    [PEACE_FIELDS[2], f"War.MustRatifyPeaceDeal({p})", f"War.WouldAcceptActivePeaceDeal({p})"],
+                    [(WARS, i)])
+                item.update(proposer=_label(by), must_ratify=_flag(ratify), accepted=_flag(approved))
+            item["settlement_clear"] = False
+            item["confirmed_loss"] = item["no_losses"] is False
+            if any(item.get(flag) for flag in ("white_peace", "would_white", "stalemate", "enforced_by_timer")):
+                try:
+                    self._inspect_settlement(item)
+                except (ValueError, GameError) as exc:
+                    item["settlement_error"] = str(exc)[:160]
+            elif item.get("targeted"):
+                # Before a timer has fired, distinguish independence (the
+                # attacker must hold its own land) from territorial demands.
+                try:
+                    rows = self.b.rows("War.GetAttackersWarGoals", ["WarGoal.GetNameNoFormatting",
+                        "WarGoal.GetTarget.GetTagName", "WarGoal.GetHolder.GetTagName", "WarGoal.GetTexture",
+                        "WarGoal.IsExecuted", "WarGoal.HoldsArticle"], path=[(WARS, i)])
+                    item["goals"] = [dict(side="Attackers", name=_label(n), target=_label(t), holder=_label(h),
+                                          icon=_label(icon), executed=_flag(e), article=_flag(article))
+                                     for n, t, h, icon, e, article in rows]
+                except (ValueError, GameError):
+                    item["goals"] = []
+            records.append(item)
+        return records
 
-    def peace(self, war: int, how: str) -> ActionResult:
+    def _inspect_settlement(self, war):
+        """A white peace preserves territorial changes already enforced mid-war."""
+        war.update(settlement_clear=False, hostile_port=False, confirmed_loss=war.get("no_losses") is False)
+        war.pop("settlement_error", None)
+        war["settlement_blockers"] = ["尚未核实完整和谈条件"]
+        tag = _label(self.b.read(f"[{PLAYER}.GetTagName]"))
+        teams = [[row.get("tag") for row in war.get(side, ())] for side in ("attackers", "defenders")]
+        if (not tag or not all(teams) or any(not all(team) for team in teams)
+                or set(teams[0]).intersection(teams[1]) or not any(tag in team for team in teams)):
+            war["settlement_error"] = "无法确认交战双方"
+            return
+        # A participant can hold a goal or a port even if another country
+        # negotiated the deal. An allied offer is not an enemy concession.
+        side = "Defenders" if tag in teams[0] else "Attackers"
+        enemies = war[side.lower()]
+        path = [(WARS, war["index"])]
+        ports, regions, audits = {}, {}, {}
+        for row in enemies:
+            country = row["tag"]
+            audit = audits[country] = {}
+            try:
+                if "index" in row:
+                    participant = path + [(f"War.Access{side}", row["index"])]
+                    ports[country] = self.treaty_ports(country, participant=participant, audit=audit, regions=regions)
+                else:
+                    ports[country] = self.treaty_ports(country)
+            except (GameError, ValueError) as exc:
+                audit["error"] = str(exc)[:160]
+                ports[country] = None
+        war["treaty_ports"] = ports
+        war["port_audit"] = audits
+        war["shared_regions"] = [s for a in audits.values() for s in a.get("shared", ())]
+        war["hostile_port"] = any(ports.values())
+        issues = []
+        try:
+            rights = self.investment_rights()
+        except GameError as exc:
+            rights = None
+            issues.append(str(exc)[:160])
+        war["investment_rights"] = rights
+        # Always inspect the goals, even if one participant could not be read.
+        goals = war["goals"] = []
+        # In 1.15 a territorial goal that has already fired may only be in
+        # the diplomatic play. Its mirror can still accrue occupation progress.
+        def details(extra):
+            if len(extra) != 5:
+                return {}
+            icon, article, timed, contested, progress = extra
+            return dict(icon=_label(icon), article=_flag(article), enforceable=_flag(timed),
+                        contested=_flag(contested), enforcement=_f(progress))
+        more = ["WarGoal.GetTexture", "WarGoal.HoldsArticle", "WarGoal.IsTimerEnforceable",
+                "WarGoal.IsContested", "WarGoal.GetEnforcementProgress|2"]
+        for team in ("Attackers", "Defenders"):
+            try:
+                rows = self.b.rows(f"War.Get{team}WarGoals", ["WarGoal.GetNameNoFormatting",
+                                  "WarGoal.GetTarget.GetTagName", "WarGoal.IsExecuted",
+                                  "WarGoal.GetHolder.GetTagName", *more,
+                                  "WarGoal.IsPressedInShownPeaceDeal(GetPlayer)"], path=path)
+                for n, t, e, *extra, p in rows:
+                    goals.append(dict(side=team, name=_label(n), target=_label(t), executed=_flag(e),
+                                      pressed=_flag(p), holder=_label(extra[0]) if extra else "",
+                                      **details(extra[1:])))
+            except GameError as exc:
+                issues.append(str(exc)[:160])
+        war["pressed_goals"] = [g["name"] for g in goals if g["pressed"] is True]
+        war["losses"] = []
+        loss_reason = ""
+        if any(g["target"] == tag and g["executed"] is True for g in goals):
+            war["confirmed_loss"] = True
+        # The live War goals can omit a loss already flipped to a mirror
+        # goal. Inspect both historical lists from the same diplomatic play.
+        if war.get("enforced_by_timer", False) is not False:
+            historical = war["timer_goals"] = []
+            fields = ["WarGoal.GetNameNoFormatting", "WarGoal.GetTarget.GetTagName",
+                      "WarGoal.GetHolder.GetTagName", "WarGoal.IsExecuted",
+                      "WarGoal.IsExecutedByOccupationTimer", *more]
+            for team in ("Initiator", "Target"):
+                try:
+                    rows = self.b.rows(f"War.AccessDiplomaticPlay.GetAllWarGoalsOf{team}Side", fields, path=path)
+                    historical.extend(dict(side=team, name=_label(n), target=_label(t), holder=_label(h),
+                                           executed=_flag(e), timer=_flag(timer), **details(extra))
+                                      for n, t, h, e, timer, *extra in rows)
+                except GameError as exc:
+                    issues.append(str(exc)[:160])
+            try:
+                rows = self.b.rows(f"War.AccessDiplomaticPlay.AccessExecutedWarGoalsAgainst({PLAYER}.Self)",
+                                   fields, path=path)
+                war["executed_against_player"] = [dict(name=_label(n), target=_label(t), holder=_label(h),
+                                                      executed=_flag(e), timer=_flag(timer))
+                                                  for n, t, h, e, timer, *_ in rows]
+            except GameError as exc:
+                issues.append(str(exc)[:160])
+            lost = [g for g in historical if g["target"] == tag
+                    and (g["executed"] is True or g["timer"] is True)]
+            if lost or war.get("executed_against_player"):
+                war["confirmed_loss"] = True
+                labels = [g["name"] for g in lost or war["executed_against_player"] if g["name"]]
+                war["losses"] = labels
+                loss_reason = "针对本国的战争目标已兑现 " + "、".join(labels)
+            elif (not historical or (war.get("enforced_by_timer") and not any(g["timer"] for g in historical))
+                  or any((g["target"] == tag or not g["target"]) and
+                         (g["executed"] is not False or g["timer"] is not False) for g in historical)):
+                issues.append("无法确认占领倒计时的兑现对象")
+            if war["shared_regions"]:
+                issues.append("兑现后敌方与本国仍持有同一州区的领土")
+        if war.get("peace_offered") and war.get("proposer") not in ports:
+            issues.append("提议者不是已核实的敌方参战国")
+        if war.get("no_losses") is not True:
+            issues.append("已兑现我方损失或兑现情况不明")
+        if war["hostile_port"]:
+            issues.append("敌方在本国州区持有条约港")
+        unknown = [country for country, rows in ports.items() if rows is None]
+        if unknown:
+            issues.append("无法核实参战国州区 " + ", ".join(unknown))
+        if rights is None:
+            issues.append("无法核实投资权")
+        elif any(r["source"] == tag and r["target"] in ports for r in rights):
+            issues.append("敌方在本国享有投资权")
+        # "Shown" means the pending offer or our current draft. A yet-to-be
+        # reset draft may have goals selected and can only be cleared, not sent.
+        signing = war.get("peace_offered") or war.get("white_draft")
+        if signing and any(g["pressed"] is not False for g in goals):
+            issues.append("和约仍坚持战争目标或未能核对全部目标")
+        if any((g["target"] == tag or not g["target"]) and
+               (g["executed"] is not False or (signing and g["pressed"] is not False)) for g in goals):
+            issues.append("涉及本国的目标已执行、仍在和约中或未能核验")
+        # Keep the original lossless flag strict. Any post-loss settlement
+        # needs a separate policy decision and a second verification.
+        war["settlement_blockers"] = issues
+        if issues or loss_reason:
+            war["settlement_error"] = "；".join(([loss_reason] if loss_reason else []) + issues)
+            return
+        war["settlement_clear"] = True
+
+    def peace(self, war: int, how: str, *, verify=None) -> ActionResult:
         """战争面板上的和谈按钮：ProposePeaceDeal（按坚持的战争目标提和）/ SetWhitePeace（提白和）/
         Capitulate（投降，不可逆）。界面经 WarPanel.GetWar 取到战争，命令本身在 War 上，这里从玩家的战争列表走。"""
         if how not in ("ProposePeaceDeal", "SetWhitePeace", "Capitulate"):
             raise ValueError("how 取 ProposePeaceDeal / SetWhitePeace / Capitulate")
         path = [(WARS, war)]
-        before_wars = [w["name"] for w in self.wars()]
+        wars = self.wars()
+        if not 0 <= war < len(wars) or not wars[war]["name"]:
+            return ActionResult(False, how, "无法定位战争", status=ActionStatus.BLOCKED)
+        if verify is not None and not verify(wars, war):
+            return ActionResult(False, how, "复核时和约或交战方变化", status=ActionStatus.BLOCKED)
+        name = wars[war]["name"]
+        own = _label(self.b.read(f"[{PLAYER}.GetTagName]"))
+        if not own or sum(w["name"] == name for w in wars) != 1:
+            return ActionResult(False, how, "无法确定本国或唯一战争", status=ActionStatus.BLOCKED)
+        if how == "ProposePeaceDeal" and wars[war].get("peace_offered") is not False:
+            return ActionResult(False, how, "已有提案或提案状态不明", status=ActionStatus.BLOCKED)
 
-        def probe():   # 对方接受或投降后战争结束、从列表消失；否则看和约状态
-            names = [w["name"] for w in self.wars()]
-            if names != before_wars:
-                return {"wars": names}
-            return dict(zip(PEACE_FIELDS, self.b.read_many(PEACE_FIELDS, path)))
+        def probe():
+            fields = ["War.GetName", "War.HasActivePeaceDeal", "War.GetCountryProposingPeace.GetTagName",
+                      f"War.HasProposedWhitePeaceDeal({PLAYER}.Self)", "War.HasActiveWhitePeaceDeal"]
+            rows = self.b.rows(WARS, fields)
+            names = [_label(row[0]) for row in rows]
+            if not all(names) or names.count(name) > 1:
+                return None
+            if name not in names:
+                return "ended"
+            if names.index(name) != war:
+                return None
+            _, active, proposer, draft, white = rows[names.index(name)]
+            if how == "SetWhitePeace":
+                return _flag(draft)
+            if how == "ProposePeaceDeal":
+                if _flag(active) is not True:
+                    return _flag(active)
+                if wars[war].get("white_draft") and _flag(white) is not True:
+                    return None
+                return _label(proposer) == own
+            return False
 
-        return self._run(f"战争 {war}：{how}", f"War.{how}({PLAYER}.Self)", probe, None, path=path)
+        return self._run(f"战争 {war}：{how}", f"War.{how}({PLAYER}.Self)", probe,
+                         lambda result: result is True or result == "ended", path=path)
 
-    def accept_peace(self, war: int) -> ActionResult:
+    def accept_peace(self, war: int, *, verify=None) -> ActionResult:
         """战争面板上「接受和约」的开关（War.ToggleAcceptPeace，要有正在谈的和约）。"""
         path = [(WARS, war)]
-        probe = lambda: self.b.read_many([f"War.WouldAcceptActivePeaceDeal({PLAYER}.Self)", "War.HasActivePeaceDeal"],
-                                         path)   # noqa: E731
-        return self._run(f"战争 {war}：接受和约开关", f"War.ToggleAcceptPeace({PLAYER}.Self)", probe, None, path=path)
+        wars = self.wars()
+        if not 0 <= war < len(wars):
+            return ActionResult(False, "接受和约", "找不到战争", status=ActionStatus.BLOCKED)
+        if verify is not None and not verify(wars, war):
+            return ActionResult(False, "接受和约", "复核时和约或交战方变化", status=ActionStatus.BLOCKED)
+        offer = wars[war]
+        name = offer["name"]
+        if (not name or sum(w["name"] == name for w in wars) != 1 or not offer.get("proposer")
+                or offer.get("peace_offered") is not True or offer.get("accepted") is None):
+            return ActionResult(False, "接受和约", "无法唯一确认和约与签署状态", status=ActionStatus.BLOCKED)
+
+        def probe():
+            rows = self.b.rows(WARS, ["War.GetName", "War.HasActivePeaceDeal", "War.HasActiveWhitePeaceDeal",
+                                      "War.GetCountryProposingPeace.GetTagName",
+                                      f"War.WouldAcceptActivePeaceDeal({PLAYER}.Self)"])
+            names = [_label(row[0]) for row in rows]
+            if not all(names) or names.count(name) > 1:
+                return None
+            if name not in names:
+                return "ended"
+            if names.index(name) != war:
+                return None
+            _, active, white, by, accepted = rows[names.index(name)]
+            if (_flag(active) is not True or _label(by) != offer["proposer"]
+                    or _flag(white) != offer.get("white_peace")):
+                return None
+            return _flag(accepted)
+
+        return self._run(f"战争 {war}：接受和约开关", f"War.ToggleAcceptPeace({PLAYER}.Self)", probe,
+                         lambda result: result == "ended" or result is not offer["accepted"], path=path)
 
     def play_stance(self, play: int, cmd: str) -> ActionResult:
         """外交博弈中的表态：Yield（退让）/ DeclareNeutrality / BeOnTheFence / LeanTowardsInitiator /
@@ -522,6 +797,76 @@ class Actions:
                                                                       "Treaty.GetFirstCountry.GetNameNoFormatting",
                                                                       "Treaty.GetSecondCountry.GetNameNoFormatting"]))]
 
+    def treaty_ports(self, tag, *, participant=None, audit=None, regions=None):
+        """Identify a foreign treaty port even if our own state retains the same name and ID."""
+        if regions is None:
+            regions = {}
+        if not regions:
+            local = self.b.rows(STATES, ["State.GetStateRegion.GetID", "State.GetNameNoFormatting"])
+            if not local or any(not _label(key) for key, _ in local):
+                return None
+            regions.update({_label(key): _label(name) for key, name in local})
+        if audit is None:
+            audit = {}
+        if participant is not None:
+            # A participant may own only a fraction of every region. Resolve
+            # the actual country object from this war, never from a map index.
+            owner = participant + [("=WarParticipant.GetCountry.Self", 0)]
+            actual = _label(self.b.read("[Country.GetTagName]", owner))
+            audit["tag"] = actual
+            if actual != tag:
+                audit["error"] = "参战国下标变化或无法识别"
+                return None
+        else:
+            owner = [(self.country_ref(tag), 0)]
+        foreign = self.b.rows("Country.AccessStates", ["State.GetStateRegion.GetID", "State.GetNameNoFormatting",
+                                                        "State.IsTreatyPort"], owner)
+        audit["count"] = len(foreign)
+        if not foreign:
+            if participant is not None and self.b.read("[GetDataModelSize(Country.AccessStates)]", owner) == "0":
+                return []
+            return None
+        result = []
+        for key, name, flag in foreign:
+            # Port status outside a shared state region cannot affect this
+            # treaty. One unrelated missing field need not block peace.
+            if not _label(key):
+                return None
+            if _label(key) not in regions:
+                continue
+            audit.setdefault("shared", []).append(dict(owner=tag, name=_label(name), region=_label(key),
+                                                       state=regions[_label(key)], is_port=_flag(flag)))
+            if _flag(flag) is None:
+                return None
+            if flag == "1":
+                result.append(dict(owner=tag, name=_label(name), region=_label(key), state=regions[_label(key)]))
+        return result
+
+    def investment_rights(self):
+        granted = []
+        for treaty in self.treaties():
+            for flag, source, target in self.b.rows("Treaty.GetAllArticles", [
+                    "Article.HasType('foreign_investment_rights')", "Article.GetSourceCountry.GetTagName",
+                    "Article.GetTargetCountry.GetTagName"], [(TREATIES, treaty["index"])]):
+                if _flag(flag) is None or flag == "1" and (not _label(source) or not _label(target)):
+                    return None
+                if flag == "1":
+                    granted.append(dict(treaty=treaty["name"], source=_label(source), target=_label(target)))
+        return granted
+
+    def embassy_count(self, tag):
+        """Count in-force treaties with an embassy offered to the player, once per treaty."""
+        if not tag:
+            return None
+        count = 0
+        for treaty in self.treaties():
+            rows = self.b.rows("Treaty.GetAllArticles", ["Article.HasType('offer_embassy')",
+                              "Article.GetTargetCountry.GetTagName"], [(TREATIES, treaty["index"])])
+            if any(_flag(flag) is None or flag == "1" and not _label(target) for flag, target in rows):
+                return None
+            count += int(any(flag == "1" and _label(target) == tag for flag, target in rows))
+        return count
+
     def withdraw_treaty(self, index: int) -> ActionResult:
         """退出条约（条约面板的「退出」，Treaty.WithdrawFromTreaty）。index 是 treaties() 的序号。"""
         ts = self.treaties()
@@ -537,8 +882,37 @@ class Actions:
         TopFrontend.AccessProposals 每次都先清空 +0x30 的数组、再从游戏状态里按本地玩家重建，
         所以伪造一个只有 +0x30 空数组的对象就能读（见 docs/bridge.md）。"""
         rows = self.b.rows_fake(PROPOSALS, PROPOSAL_FIELDS, TOP_FRONTEND)
-        return [{"index": i, "name": plain(n), "actor": plain(a), "kind": _proposal_kind(flags)}
-                for i, (n, a, *flags) in enumerate(rows)]
+        out = []
+        for i, (n, a, *flags) in enumerate(rows):
+            p = dict(index=i, name=plain(n), actor=plain(a), kind=_proposal_kind(flags))
+            if p["kind"] == "treaty":
+                p["articles"] = self._proposal_articles(i)
+            if p["kind"] == "sway":
+                for key, cmd in zip(("can_accept", "can_decline"), PROPOSAL_COMMANDS["sway"]):
+                    try:
+                        p[key] = _flag(self.b.read_fake(f"[IsValid({cmd})]", TOP_FRONTEND, path=[(PROPOSALS, i)]))
+                    except GameError:
+                        p[key] = None
+            out.append(p)
+        return out
+
+    def _proposal_articles(self, index):
+        """Expose every article including unknown ones. A title cannot establish who pays."""
+        kinds = ("guarantee_independence", "offer_embassy", "money_transfer", "trade_privilege",
+                 "foreign_investment_rights", "treaty_port", "alliance", "defensive_pact")
+        fields = ["Article.GetSourceCountry.GetTagName", "Article.GetTargetCountry.GetTagName",
+                  *(f"Article.HasType('{key}')" for key in kinds)]
+        try:
+            rows = self.b.rows_fake("Proposal.GetTreaty.GetAllArticles", fields, TOP_FRONTEND,
+                                    path=[(PROPOSALS, index)])
+        except GameError:
+            return None
+        result = []
+        for source, target, *flags in rows:
+            matches = [k for k, flag in zip(kinds, flags) if flag == "1"]
+            result.append(dict(source=_label(source), target=_label(target),
+                               kind=matches[0] if len(matches) == 1 else None))
+        return result
 
     def answer_proposal(self, index: int, accept: bool) -> ActionResult:
         """接受 / 拒绝提议：条约、外交行动、外交要求、外交博弈中的拉拢（与提议弹窗上的按钮同一条命令）。"""
@@ -550,11 +924,18 @@ class Actions:
             return ActionResult(False, f"回复提议 {index}", f"认不出提议种类：{p}")
         cmd = PROPOSAL_COMMANDS[p["kind"]][0 if accept else 1]
         name = f"{'接受' if accept else '拒绝'}「{p['name']}」（{p['actor']}）"
-        before = [q["name"] for q in props]
+        before = [(q["kind"], q["actor"], q["name"]) for q in props]
         if self.b.read_fake(f"[IsValid({cmd})]", TOP_FRONTEND, path=[(PROPOSALS, index)]) != "1":
             return ActionResult(False, name, "不可执行", before, before)
         self.b.exec_fake(f"Execute({cmd})", TOP_FRONTEND, path=[(PROPOSALS, index)])
-        return self._settle(name, lambda: [q["name"] for q in self.proposals()], before)
+        def probe():
+            after = self.proposals()
+            if p["kind"] == "sway" and not accept:
+                from agent.strategy.diplomacy import declined_sway
+                if declined_sway({**p, "accept": False}, after, self.plays()):
+                    return {"inactive": True, "neutral": True}
+            return [(q["kind"], q["actor"], q["name"]) for q in after]
+        return self._settle(name, probe, before)
 
     def _settle(self, name: str, probe: Callable[[], Any], before: Any, wait: float = 1.5) -> ActionResult:
         """命令已发出：轮询到读数变化为止。"""
@@ -571,15 +952,37 @@ class Actions:
     def commanders(self, admirals: bool = False, offers: bool = False) -> list[dict[str, Any]]:
         """将领（admirals=True 为海军将领）；offers=True 时是可招募的人选。"""
         lst = _commander_list(admirals, offers)
-        return [{"index": i, "name": plain(n), "rank": plain(r), "order": plain(o)}
+        return [{"index": i, "name": _label(n), "rank": _label(r), "order": _label(o)}
                 for i, (n, r, o) in enumerate(self.b.rows(lst, ["Character.GetFullName", "Character.GetRankName",
                                                                  "Character.GetOrderType.GetName"]))]
+
+    def commander_orders(self):
+        """Only current, assigned army commanders and their executable orders."""
+        lst = _commander_list(False, False)
+        rows = self.b.rows(lst, ["Character.GetFullName", "Character.GetMilitaryFormation.GetNameNoFormatting",
+                                 "Character.GetOrderType.GetName", "Character.GetNextOrderType.GetName",
+                                 "Character.IsAtFront", "Character.GetMilitaryFormation.GetCurrentFront.GetName",
+                                 "Character.GetMilitaryFormation.GetCurrentFront.GetPlayerAdvantageRaw"])
+        result = []
+        fields = ["CommanderOrderType.GetNameNoFormatting", "Character.HasOrder(CommanderOrderType.Self)",
+                  "IsValid(Character.SelectOrder(CommanderOrderType.Self))"]
+        for index, (name, formation, current, pending, *extra) in enumerate(rows):
+            if not _label(name) or not _label(formation):
+                continue
+            orders = self.b.rows("Character.AccessOrders", fields, [(lst, index)])
+            choices = {plain(label): i for i, (label, active, valid) in enumerate(orders)
+                       if valid == "1" and active == "0" and _label(label)}
+            at_front, front, advantage = extra if len(extra) == 3 else (None, None, None)
+            result.append(dict(index=index, name=_label(name), formation=_label(formation),
+                               current=_label(current), pending=_label(pending), choices=choices,
+                               at_front=_flag(at_front), front=_label(front), advantage=_f(advantage)))
+        return result
 
     def formations(self, fleets: bool = False) -> list[str]:
         return [plain(r[0]) for r in self.b.rows(FLEETS if fleets else ARMIES, ["MilitaryFormation.GetNameNoFormatting"])]
 
     def recruit_commander(self, index: int, admiral: bool = False, formation: int = -1,
-                          direct: bool = False) -> ActionResult:
+                          direct: bool = False, *, verify=None) -> ActionResult:
         """招募将领（人选来自 commanders(offers=True)）。formation 给定时直接编入该编队
         （Character.GetRecruitCommand(MilitaryFormation.Self)），否则不编入（GetRecruitCommandNoFormation）；
         direct=True 走招募面板上不经 Execute 的写法 Character.RecruitCharacterNoFormation。"""
@@ -590,8 +993,9 @@ class Actions:
             cmd = "Character.GetRecruitCommand(MilitaryFormation.Self)"
         else:
             cmd = "Character.GetRecruitCommandNoFormation"
-        probe = lambda: len(self.commanders(admiral))   # noqa: E731
-        return self._run(f"招募{'海军' if admiral else ''}将领 {index}", cmd, probe, None, path=path,
+        probe = verify or (lambda: len(self.commanders(admiral)))
+        expect = (lambda value: value is True) if verify else None
+        return self._run(f"招募{'海军' if admiral else ''}将领 {index}", cmd, probe, expect, path=path,
                          stmt="Character.RecruitCharacterNoFormation" if direct else "")
 
     def commander_action(self, index: int, cmd: str, admiral: bool = False, target: int = -1) -> ActionResult:
@@ -692,7 +1096,15 @@ class Actions:
             if mine != "1" or int(eid) in _ANSWERED:
                 continue
             opts = self.b.rows_fake(EVENT_OPTIONS, OPTION_FIELDS, _event_window(int(eid)))
+            description = ""
+            if key == "government_petition_events.1":
+                try:
+                    description = _journal_text(self.b.read_fake("[EventWindow.GetDescription]",
+                                                                _event_window(int(eid))))
+                except GameError:
+                    pass  # individual options can also identify the petitioned law
             out.append({"id": int(eid), "key": key, "title": plain(title), "days_left": int(days or 0),
+                        "description": description,
                         "options": [{"option": i, "text": plain(row[0]), "enabled": row[1] == "1",
                                      "default": row[2] == "1",
                                      "desc": plain(row[3]) if len(row) > 3 else ""}
@@ -735,13 +1147,39 @@ class Actions:
         return sig
 
     # ------------------------------------------------------------ 日志：剧本按钮、决议
+    def journal_index(self) -> list[dict[str, Any]]:
+        """One weekly read. A partial index can trigger review but never declare an end."""
+        columns = ["JournalEntry.GetType.GetKey", "JournalEntry.GetIDString", "JournalEntry.GetTimeoutDaysLeft",
+                   "JournalEntry.GetNumPossibleScriptedButtons"]
+        return [dict(key=_journal_text(k), instance_id=_journal_text(uid) or None, timeout_days=_journal_text(days),
+                     possible_buttons=_f(buttons)) for k, uid, days, buttons in self.b.rows(JOURNAL, columns)]
+
     def journal(self) -> dict[str, Any]:
         """进行中的日志条目：名字、进度条数值、剩余天数、按钮（只列界面可见的），以及决议。"""
-        entries = []
+        entries, complete = [], True
         for i, row in enumerate(self.b.rows(JOURNAL, JOURNAL_FIELDS)):
-            key, name, progress, has_bar, value, pct, total, timeout, progressing, can_complete, goal = \
-                [plain(x or "") for x in row]
-            buttons = self.b.rows(JE_BUTTONS, ["ScriptedButton.GetName", f"IsValid({BUTTON_CMD})"], path=[(JOURNAL, i)])
+            fields = [_journal_text(x) for x in row]
+            if len(fields) != len(JOURNAL_FIELDS) or not fields[0]:
+                complete = False
+                continue
+            (key, name, progress, has_bar, value, pct, total, timeout, progressing, can_complete, goal,
+             instance, status, description, on_timeout, can_timeout, active) = fields
+            path = [(JOURNAL, i)]
+            missing = [k for k, v in zip(JOURNAL_FIELDS, row) if v is None or v.startswith(FIELD_ERROR)]
+            buttons = []
+            try:
+                for n, v, d, cost, cool, selected in self.b.rows(JE_BUTTONS, BUTTON_FIELDS, path=path):
+                    buttons.append(dict(name=_journal_text(n), possible=v == "1", desc=_journal_text(d),
+                                        cost=_f(cost), cooldown=_flag(cool), selected=_flag(selected)))
+            except GameError:
+                missing.append(JE_BUTTONS)
+            outcomes = []
+            try:
+                for condition, effect, timed, past in self.b.rows(JE_OUTCOMES, OUTCOME_FIELDS, path=path):
+                    outcomes.append(dict(conditions=_journal_text(condition), effect=_journal_text(effect),
+                                         timeout=_flag(timed), historical=_flag(past)))
+            except GameError:
+                missing.append(JE_OUTCOMES)
             bars = []
             try:
                 for j, (bname, bmax) in enumerate(self.b.rows(
@@ -749,40 +1187,61 @@ class Actions:
                         path=[(JOURNAL, i)])):
                     bpath = [(JOURNAL, i), (JE_BARS, j)]
                     try:
-                        bval = plain(self.b.read("[JournalEntry.GetCurrentBarValue(ScriptedProgressBar.Self)]",
-                                                 bpath) or "")
+                        bval = _journal_text(self.b.read("[JournalEntry.GetCurrentBarValue(ScriptedProgressBar.Self)]",
+                                                         bpath))
                     except GameError:
                         bval = ""
-                    bars.append({"name": plain(bname), "value": bval, "max": plain(bmax)})
+                        missing.append("bar_value")
+                    bars.append({"name": _journal_text(bname), "value": bval, "max": _journal_text(bmax)})
             except GameError:
-                pass
+                missing.append(JE_BARS)
             entries.append({"key": key, "name": name, "progress": progress,
+                            "instance_id": instance or None, "status": status, "description": description,
+                            "on_timeout": on_timeout, "can_timeout": _flag(can_timeout), "active": _flag(active),
+                            "outcomes": outcomes, "unavailable": missing,
                             "has_progress": has_bar == "1", "progress_value": value,
                             "progress_percent": pct, "goal_total": total, "timeout_days": timeout,
                             "progressing": progressing == "1", "can_complete": None,
                             "can_conclude_regular": can_complete == "1" if can_complete in ("0", "1") else None,
-                            "goal": goal, "bars": bars,
-                            "buttons": [{"name": plain(n), "possible": v == "1"} for n, v in buttons]})
+                            "goal": goal, "bars": bars, "buttons": buttons})
         decisions = [{"name": plain(n), "possible": v == "1"}
                      for n, v in self.b.rows(DECISIONS, ["Decision.GetName", f"IsValid({DECISION_CMD})"])]
-        return {"journal_entries": entries, "decisions": decisions}
+        return {"journal_entries": entries, "decisions": decisions, "complete": complete}
 
-    def press_button(self, entry: str, button: str) -> ActionResult:
+    def press_button(self, entry: str, button: str, instance_id: str = "") -> ActionResult:
         """日志条目上的剧本按钮（ScriptedButton.ExecuteEffect）。entry 是条目 key，button 是按钮名字。"""
         name = f"{entry} 的按钮「{button}」"
-        keys = [r[0] for r in self.b.rows(JOURNAL, ["JournalEntry.GetType.GetKey"])]
-        if entry not in keys:
-            return ActionResult(False, name, f"没有进行中的日志条目 {entry}：{keys}")
-        jpath = [(JOURNAL, keys.index(entry))]
-        names = [plain(r[0]) for r in self.b.rows(JE_BUTTONS, ["ScriptedButton.GetName"], path=jpath)]
-        if button not in names:
-            return ActionResult(False, name, f"这个条目没有可见的按钮「{button}」：{names}")
+        def locate():
+            entries = self.b.rows(JOURNAL, ["JournalEntry.GetType.GetKey", "JournalEntry.GetIDString",
+                                            "JournalEntry.GetTimeoutDaysLeft", "JournalEntry.GetGoalProgressValue"])
+            return [(i, days, progress) for i, (key, uid, days, progress) in enumerate(entries)
+                    if key == entry and (not instance_id or _journal_text(uid) == str(instance_id))]
 
-        def probe():   # 按钮的可见与否跟着效果变（如「禁止鸦片贸易」按下后换成「解禁」），再加国家签名
-            return {"buttons": [plain(r[0]) for r in self.b.rows(JE_BUTTONS, ["ScriptedButton.GetName"], path=jpath)],
-                    **self._signature()}
+        def options(index):
+            return [(_journal_text(row[0]), *row[1:]) for row in self.b.rows(
+                JE_BUTTONS, ["ScriptedButton.GetName", f"IsValid({BUTTON_CMD})",
+                             "ScriptedButton.IsSelected", "ScriptedButton.HasCooldown"], path=[(JOURNAL, index)])]
 
-        return self._run(name, BUTTON_CMD, probe, None, path=jpath + [(JE_BUTTONS, names.index(button))])
+        matches = locate()
+        if len(matches) != 1:
+            return ActionResult(False, name, "日志实例缺失或不唯一", status=ActionStatus.BLOCKED)
+        index = matches[0][0]
+        visible = [i for i, row in enumerate(options(index)) if row[0] == button and row[1] == "1"]
+        if len(visible) != 1:
+            return ActionResult(False, name, "可用日志按钮缺失或不唯一", status=ActionStatus.BLOCKED)
+
+        def probe():
+            found = locate()
+            if not found:
+                return {"active": False}
+            if len(found) != 1:
+                return None
+            idx, days, progress = found[0]
+            return {"active": True, "timeout": days, "progress": progress,
+                    "buttons": options(idx), **self._signature()}
+
+        path = [(JOURNAL, index), (JE_BUTTONS, visible[0])]
+        return self._run(name, BUTTON_CMD, probe, None, path=path)
 
     def take_decision(self, decision: str) -> ActionResult:
         """决议（Decision.TakeDecision）。decision 是决议名字（界面上的中文名）。"""
@@ -807,9 +1266,15 @@ class Actions:
         levels = [r[0] for r in self.b.rows(INSTITUTION_LEVELS, ["InstitutionInvestmentLevel.GetLevel"], path=path)]
         if str(level) not in levels:
             return ActionResult(False, name, f"可选等级：{levels}")
-        probe = lambda: self._probe("Institution.GetTargetInvestmentLevel", path)   # noqa: E731
+        def probe():
+            return tuple(self._probe("Institution." + field, path) for field in
+                         ("GetInvestmentLevel", "GetTargetInvestmentLevel", "IsChangingLevel"))
+        def confirmed(values):
+            current, target, changing = values
+            return ((changing == "0" and current == str(level) and target in ("0", current))
+                    or (changing == "1" and target == str(level)))
         return self._run(name, "Institution.StartChangingLevelTo(InstitutionInvestmentLevel.GetLevel)", probe,
-                         lambda v: v == str(level), path=path + [(INSTITUTION_LEVELS, levels.index(str(level)))])
+                         confirmed, path=path + [(INSTITUTION_LEVELS, levels.index(str(level)))])
 
     def stop_institution_change(self, institution: str) -> ActionResult:
         name = f"机构「{institution}」停止调整"
@@ -1051,7 +1516,7 @@ class Actions:
         return self._run(f"{tech}：{how}", f"{t}.{how}({PLAYER}.Self)", probe, None)
 
     # ------------------------------------------------------------ 政府
-    def reform_government(self, members: list[int]) -> ActionResult:
+    def reform_government(self, members: list[int], *, expected_names=None) -> ActionResult:
         """members：改组后全部在朝集团在 IGS 列表里的下标。桥接层构造政治面板上的拟议对象，
         再 Execute(ReformGovernment.Confirm)，与玩家点「确认」同一条命令（见 docs/bridge.md）。"""
         def probe():
@@ -1060,7 +1525,10 @@ class Actions:
         igs = interest_groups(self.b)
         want = sorted(igs[i].name for i in members if 0 <= i < len(igs))
         name = f"改组政府为 {'、'.join(want)}"
-        before = probe()
+        before = sorted(ig.name for ig in igs if ig.in_gov)
+        if expected_names is not None and (sorted(expected_names) != want or len(set(want)) != len(want)):
+            return ActionResult(False, name, "集团名单顺序变化，未执行改组", before, before,
+                                status=ActionStatus.BLOCKED)
         if before == want:
             return ActionResult(True, name, "已是目标状态", before, before, status=ActionStatus.NOOP)
         if len(want) != len(members):

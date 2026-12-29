@@ -3,29 +3,31 @@
     "CHI": {
       "tech_priority": [
         "stock_exchange",
-        "colonization",
-        "empiricism",
         "central_archives",
+        "romanticism",
+        "empiricism",
+        "currency_standards",
+        "atmospheric_engine",
         "dialectics",
+        "mechanical_tools",
+        "corporate_charters",
+        "colonization",
+        "intensive_agriculture",
+        "nitroglycerin",
         "chemical_bleaching",
         "railways",
         "watertube_boiler",
         "bessemer_process",
-        "mechanical_tools",
         "steel_frame_buildings",
-        "corporate_charters",
-        "currency_standards",
         "urbanization",
         "urban_planning",
         "modern_sewerage",
         "mutual_funds",
-        "romanticism",
         "line_infantry",
         "napoleonic_warfare",
         "artillery",
         "army_reserves",
         "general_staff",
-        "atmospheric_engine",
         "central_banking",
         "postal_savings",
         "banking",
@@ -34,16 +36,136 @@
         "feminism",
         "corporatism",
         "socialism",
-        "intensive_agriculture",
         "medical_degrees",
         "pharmaceuticals",
-        "reinforced_concrete"
+        "reinforced_concrete",
+        "pneumatic_tools",
+        "mechanized_workshops",
+        "improved_fertilizer",
+        "dynamite"
       ],
+      "research": {
+        "queue_weeks": 10,
+        "construction_throughput": {"reinforced_concrete": 0.15, "pneumatic_tools": 0.10},
+        "industrial_cost_limit": 1.50,
+        "critical_unity_defer": ["pan-nationalism"],
+        "modernization": ["law_traditionalism", "law_serfdom", "law_canton_system"],
+        "closed_trade": ["law_canton_system", "law_isolationism"],
+        "defense": ["line_infantry", "artillery", "general_staff"]
+      },
       "ruler_ig": "士大夫",
+      "opium_war": "avoid",
+      "opium": {
+        "ban_authority": 215,
+        "ban_buttons": ["禁止鸦片贸易", "Ban the Opium Trade"]
+      },
+      "event_choices": {
+        "heavenly.1": {"match": ["我们不想要他们的外国信仰", "we do not want their foreign faith"]},
+        "chi_missionaries.1": {"match": ["说教和鸦片应该一齐离开", "leave their preaching with their opium"]},
+        "chi_missionaries.2": {"match": ["第六条例", "sixth clause", "有限度地允许通行", "limited travel"]},
+        "chi_missionaries.3": {"match": ["禁止我国民众入学", "forbid our citizens from attending"]},
+        "chi_missionaries.4": {"match": ["查封这种违章建筑", "halt this unauthorized construction"]},
+        "chi_missionaries.5": {"match": ["其他罪犯一样的待遇", "treated like any other criminals"]},
+        "heavenly.4": {"require": true, "match": ["我们会彻底碾碎他们", "we will crush them utterly"]},
+        "warlord_china_events.100": {"require": true, "match": ["我们必须挽救这种局面", "we must salvage this situation"]},
+        "heavenly.5": {"match": ["展示仁慈", "show mercy"]},
+        "boxer_rebellion_events.4": {"require": true, "match": ["以和解为贵", "time for reconciliation"]}
+      },
+      "guard_new_institutions": true,
+      "construction_finance": {
+        "cash_weeks": 16,
+        "war_weeks": 22,
+        "draw_weeks": 180,
+        "max_income_draw": 0.22,
+        "operating_margin": 0.04,
+        "reform_payroll": {
+          "group": "lawgroup_land_reform",
+          "current": "law_serfdom",
+          "proposed": "law_tenant_farmers",
+          "final_phase": 2,
+          "increase_share": 0.33
+        },
+        "unit_floor": 745,
+        "monthly_weight": 0.30,
+        "pool_reserve_weeks": 8,
+        "pool_draw_weeks": 208,
+        "max_private_draw": 0.55,
+        "private_slot_use": 0.80,
+        "max_private_share": 0.60,
+        "private_expansion": {
+          "min_utilization": 0.98,
+          "min_staffing": 0.90,
+          "excess_share": 0.08,
+          "max_batch_share": 0.10,
+          "net_flow_share": 0.50,
+          "short_project_weeks": 2
+        },
+        "min_utilization": 0.92
+      },
+      "development_tax": {
+        "min_sol": 8.1,
+        "relief_sol": 7.6,
+        "max_radical_share": 0.09,
+        "min_legitimacy": 75,
+        "review_months": 8,
+        "max_grain_price": 1.05
+      },
+      "living_standards": {
+        "min_public_slots": 3,
+        "min_employment": 0.85,
+        "min_basket_gap": 0.05,
+        "grain_cover": 1.05,
+        "max_input_ratio": 1.30,
+        "max_priority": 345,
+        "max_tax_waste": 0.02,
+        "funded_tax_waste": 0.05
+      },
+      "industrialization": {
+        "frame_buy_sell_limit": 1.40,
+        "frame_supply_share": 0.25,
+        "frame_transition": {
+          "min_staffing": 0.90,
+          "min_unit_saving": 0.05,
+          "mine_samples": 3,
+          "min_mine_price": 0.95,
+          "max_mine_supply_ratio": 1.10,
+          "min_margin_fraction": 0.10
+        },
+        "input_buy_sell_limit": 1.55,
+        "sector_cluster_levels": 4,
+        "sector_buffer_weeks": 2,
+        "campus_levels": 2,
+        "reform_grain_supply": 1.4,
+        "reform_office": {
+          "method": "pm_horizontal_drawer_cabinets",
+          "min_staffed": 0.95,
+          "min_infrastructure": 4,
+          "max_priority": 335,
+          "slots_per_office": 5
+        },
+        "administration_upgrade": {
+          "max_states": 2,
+          "paper_ratio": 1.15,
+          "urgent_paper_ratio": 1.35,
+          "surplus_share": 0.30,
+          "urgent_income_share": 0.015,
+          "max_batch_share": 0.10,
+          "reform_income_share": 0.0125,
+          "tax_realization": 0.80,
+          "paper_planning_levels": 4,
+          "paper_priority": 275,
+          "min_mill_employment": 0.90
+        },
+        "authority_reserve": 200
+      },
       "law_route": [
         ["lawgroup_trade_policy", "law_mercantilism"],
+        ["lawgroup_trade_policy", "law_protectionism"],
         ["lawgroup_land_reform", "law_tenant_farmers"],
         ["lawgroup_economic_system", "law_interventionism"],
+        ["lawgroup_labour_associations", "law_right_to_associate"],
+        ["lawgroup_labour_associations", "law_anti_strike_laws"],
+        ["lawgroup_army_model", "law_professional_army"],
         ["lawgroup_education_system", "law_public_schools"],
         ["lawgroup_taxation", "law_per_capita_based_taxation"],
         ["lawgroup_church_and_state", "law_freedom_of_conscience"],
@@ -52,6 +174,8 @@
         ["lawgroup_policing", "law_dedicated_police"],
         ["lawgroup_health_system", "law_public_health_insurance"],
         ["lawgroup_economic_system", "law_laissez_faire"],
+        ["lawgroup_land_reform", "law_commercialized_agriculture"],
+        ["lawgroup_taxation", "law_proportional_taxation"],
         ["lawgroup_taxation", "law_graduated_taxation"],
         ["lawgroup_welfare", "law_old_age_pension"],
         ["lawgroup_rights_of_women", "law_womens_suffrage"],
@@ -78,15 +202,50 @@
       "tax_ceiling": "Medium",
       "military_targets": {"infantry": 200, "artillery": 50, "cavalry": 50, "conscripts": 50},
       "military_recruitment": {"peace_requires_recognized": true, "max_per_month": 1},
+      "defense": {
+        "mobilization_floor": 65,
+        "mobilization_ratio": 1.5,
+        "war_fraction": 0.4,
+        "penalty_fraction": 0.65,
+        "frontier_partners": ["RUS", "KOR"],
+        "frontier_subjects": ["KOR"],
+        "frontier_influence_reserve": 50,
+        "frontier_regular_floor": 360,
+        "frontier_threat_relations": 20,
+        "frontier_war_fraction": 0.8,
+        "counterattack_advantage": 20,
+        "frontier_bases": ["东北亚总部", "华北总部", "North China HQ", "Manchuria HQ"],
+        "commander_limit": 8,
+        "commander_min_regular": 20,
+        "commander_peace_buffer": 650,
+        "loss_control": {
+          "minimum_days": 180,
+          "support_ceiling": 25,
+          "opponent_advantage": 25,
+          "terms": {
+            "RUS": {"executed": "return_state", "mirrors": ["conquer_state", "return_state"]},
+            "KOR": {"executed": "independence", "mirrors": ["make_tributary"]}
+          }
+        },
+        "opium_reserve": 0,
+        "no_separate_peace": ["太平", "天国", "革命", "分离", "内战", "Taiping", "Heavenly", "Civil War"]
+      },
       "institution_bureaucracy_buffer": 500,
+      "reform_planning_months": 18,
       "politics": {
         "min_pass": 0.35,
+        "recover_weak_cabinet": true,
+        "approval_risk_groups": ["lawgroup_distribution_of_power"],
+        "secondary_reforms": {"law_wealth_voting": "law_census_voting"},
         "committed_min_pass": 0.20,
-        "law_min_pass": {"law_agrarianism": 0.30, "law_oligarchy": 0.30},
+        "law_min_pass": {"law_tenant_farmers": 0.20, "law_agrarianism": 0.30, "law_oligarchy": 0.30},
+        "slow_reforms": {"law_professional_army": 0.115, "law_agrarianism": 0.115,
+                         "law_tenant_farmers": 0.10, "law_interventionism": 0.115},
+        "coalition_after_months": 12,
         "fallback_after_months": 6,
         "fallback_min_pass": 0.15,
         "fallback_laws": [
-          "law_agrarianism", "law_oligarchy", "law_mercantilism",
+          "law_tenant_farmers", "law_agrarianism", "law_protectionism", "law_mercantilism", "law_professional_army", "law_oligarchy",
           "law_per_capita_based_taxation", "law_freedom_of_conscience",
           "law_public_schools", "law_public_health_insurance"
         ],
@@ -99,7 +258,8 @@
           ["lawgroup_education_system", "law_public_schools"],
           ["lawgroup_health_system", "law_public_health_insurance"],
           ["lawgroup_trade_policy", "law_mercantilism"],
-          ["lawgroup_distribution_of_power", "law_oligarchy"]
+          ["lawgroup_distribution_of_power", "law_oligarchy"],
+          ["lawgroup_distribution_of_power", "law_wealth_voting"]
         ],
         "min_legitimacy_to_add": 70,
         "min_legitimacy_recover": 50,
@@ -121,15 +281,28 @@
       "logging": {
         "softwood_pm": "pm_no_hardwood",
         "hardwood_pm": "pm_increased_hardwood",
-        "hardwood_states": 3,
-        "hardwood_price_ratio": 1.8,
-        "min_hardwood_states": 1,
-        "max_hardwood_states": 6,
+        "hardwood_buffer": 0.10,
+        "switch_margin": 0.12,
         "max_per_month": 3
       },
       "railways": {"max_per_month": 1, "infra_margin": 20},
       "ports": {"max_per_month": 1, "min_trade_center_levels": 45, "target_levels": 4},
       "institutions": {"教育": 1, "卫生系统": 1},
+      "institution_development": {
+        "education_max_level": 3,
+        "health_max_level": 2,
+        "literacy_goal": 0.55,
+        "health_sol_goal": 10.0
+      },
+      "movements": {
+        "bolster": ["现代化运动", "农民运动"],
+        "authority": 200,
+        "while_laws": {
+          "农民运动": ["law_serfdom"],
+          "现代化运动": ["law_serfdom", "law_canton_system", "law_traditionalism",
+                           "law_peasant_levies", "law_guild_system", "law_no_schools"]
+        }
+      },
       "power_bloc": {
         "principle_priority": ["教育", "研究", "贸易", "建设"],
         "upgrade_cooldown_months": 6
@@ -141,6 +314,15 @@
         "道路养护": {"max_states": 1, "only_infra_overuse": true}
       },
       "subsidies": {
+        "startup_months": 6,
+        "startup": {
+          "steel": ["mechanical_tools", "building_tooling_workshop"],
+          "sulfur": ["mechanical_tools", "building_paper_mill"],
+          "fertilizer": ["intensive_agriculture", "building_rice_farm"],
+          "explosives": ["nitroglycerin", "building_iron_mine"],
+          "coal": ["atmospheric_engine", "building_iron_mine"],
+          "ammunition": ["general_staff", "building_barrack"]
+        },
         "max_per_month": 1,
         "max_remove_per_month": 3,
         "min_level": 3,
@@ -162,6 +344,7 @@
         "repeal_reserve_weeks": 26,
         "repeal_max_deficit_ratio": 0.03,
         "cost_per_good": 100,
+        "authority_costs": {"services": 200},
         "min_authority_buffer": 100,
         "min_legitimacy": 45,
         "min_sol": 6.0,
@@ -171,7 +354,8 @@
         "goods": [
           "meat", "wood", "groceries", "iron", "tools", "coal", "fabric", "clothes",
           "furniture", "paper", "glass", "grain", "fish", "fruit", "hardwood", "lead",
-          "steel", "tea", "liquor", "opium", "tobacco", "sugar", "porcelain"
+          "steel", "tea", "liquor", "opium", "tobacco", "sugar", "porcelain",
+          "engines", "sulfur", "explosives", "small_arms", "artillery", "ammunition", "copper"
         ],
         "shortage_ratio": 1.2,
         "severe_ratio": 1.5,
@@ -191,10 +375,16 @@
         ]
       },
       "diplomacy": {
-        "improve_relations": ["GBR", "RUS", "FRA", "PRU", "AUS", "USA", "OTT", "SPA"],
+        "recognition_request": {
+          "minimum_relations": 50,
+          "max_active": 2,
+          "binding_days": 1825,
+          "review_months": 6
+        },
+        "improve_relations": ["GBR", "RUS", "AUS", "PRU", "SPA", "FRA", "USA", "TUR"],
         "law_commitment": {
-          "laws": ["law_mercantilism", "law_interventionism", "law_public_schools"],
-          "partners": ["SPA", "PRU", "FRA", "RUS"],
+          "laws": ["law_protectionism", "law_mercantilism", "law_interventionism", "law_public_schools"],
+          "partners": ["AUS", "PRU", "FRA", "RUS", "USA", "GBR"],
           "max_weekly_transfer": 5000,
           "binding_days": 1825,
           "retry_months": 6
@@ -252,10 +442,68 @@
   },
   "production": {
     "labor_surplus_ratio": 0.05,
-    "necessity_price_ratio": 1.25
+    "necessity_price_ratio": 1.25,
+    "administration": {
+      "pm_simple_organization": 10, "pm_horizontal_drawer_cabinets": 50,
+      "pm_vertical_filing_cabinets": 65, "pm_switch_boards": 100
+    },
+    "tax_capacity": {
+      "pm_simple_organization": 2, "pm_horizontal_drawer_cabinets": 10,
+      "pm_vertical_filing_cabinets": 15, "pm_switch_boards": 30
+    },
+    "innovation": {
+      "pm_scholastic_education": 1, "pm_philosophy_department": 1.5, "pm_analytical_philosophy_department": 2
+    }
+  },
+  "defense": {
+    "mobilization_floor": 25,
+    "mobilization_ratio": 1.25,
+    "war_fraction": 0.55,
+    "penalty_fraction": 0.65,
+    "mobilize_per_check": 2,
+    "peace_support": 30,
+    "arms_ratio": 1.25,
+    "defend_orders": ["防御前线", "Defend Front"],
+    "advance_orders": ["推进前线", "Advance Front"],
+    "fort_levels": 5,
+    "minimum_defenders": 120,
+    "landing_ratio": 2.0,
+    "no_separate_peace": ["革命", "分离", "内战", "Civil War", "Revolution", "Secession"],
+    "infantry": [
+      {"names": ["非正规步兵", "Irregular Infantry"], "inputs": {}},
+      {"names": ["线列步兵", "Line Infantry"], "tech": "line_infantry", "inputs": {"small_arms": 1}},
+      {"names": ["散兵", "Skirmish Infantry"], "tech": "general_staff", "inputs": {"small_arms": 2, "ammunition": 1}},
+      {"names": ["堑壕步兵", "Trench Infantry"], "tech": "trench_works", "inputs": {"small_arms": 3, "ammunition": 2}},
+      {"names": ["步兵班步兵", "Squad Infantry"], "tech": "nco_training", "inputs": {"small_arms": 3, "ammunition": 3, "radios": 1}},
+      {"names": ["机械化步兵", "Mechanized Infantry"], "tech": "mobile_armor", "inputs": {"small_arms": 3, "ammunition": 3, "oil": 1, "radios": 1, "tanks": 1}}
+    ]
   },
   "construction": {
     "wage_mix": 1.25,
+    "points_per_level": {
+      "pm_wooden_buildings": 2,
+      "pm_iron_frame_buildings": 5,
+      "pm_steel_frame_buildings": 10,
+      "pm_arc_welded_buildings": 15
+    },
+    "supply_chains": {
+      "max_cluster": 5,
+      "producers": {
+        "wood": "building_logging_camp", "iron": "building_iron_mine", "tools": "building_tooling_workshop",
+        "coal": "building_coal_mine", "steel": "building_steel_mill", "sulfur": "building_sulfur_mine",
+        "paper": "building_paper_mill", "glass": "building_glassworks", "fertilizer": "building_chemical_plant",
+        "explosives": "building_explosives_factory", "engines": "building_motor_industry",
+        "copper": "building_copper_mine", "small_arms": "building_arms_industry",
+        "artillery": "building_artillery_foundry", "ammunition": "building_munition_plant"
+      },
+      "upgrades": {
+        "building_iron_mine": ["pm_atmospheric_engine_pump_building_iron_mine", "pm_nitroglycerin_building_iron_mine"],
+        "building_paper_mill": ["pm_sulfite_pulping"],
+        "building_tooling_workshop": ["pm_steel"],
+        "building_logging_camp": ["pm_saw_mills"],
+        "building_construction_sector": ["pm_iron_frame_buildings", "pm_steel_frame_buildings"]
+      }
+    },
     "construction_pm": {
       "iron": "pm_iron_frame_buildings",
       "steel": "pm_steel_frame_buildings",

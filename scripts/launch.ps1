@@ -12,11 +12,14 @@
     .\scripts\launch.ps1                       # 继续最近的存档
     .\scripts\launch.ps1 -Restart              # 先关掉正在运行的游戏
     .\scripts\launch.ps1 -Save autosave_exit   # 载入指定存档（不带 .v3）
+    .\scripts\launch.ps1 -NewTag CHI           # 当前版本的 1836 大清新局
     .\scripts\launch.ps1 -Attach               # 不启动，只给已运行的游戏注入
 #>
 [CmdletBinding()]
 param(
     [string]$Save = '',
+    [ValidatePattern('^[A-Z0-9]{3}$')]
+    [string]$NewTag,
     [switch]$Restart,
     [switch]$Attach,
     [switch]$NoNotifications,
@@ -27,6 +30,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path $PSScriptRoot -Parent
+if ($NewTag -and ($Save -or $Attach)) { throw "新局不能同时读档或附加到已有进程" }
 
 # --- 游戏目录 -------------------------------------------------------------
 $GameDir = $env:V3MCP_GAME_DIR
@@ -128,7 +132,13 @@ if ($Attach) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Repo 'logs') | Out-Null
     $env:V3MCP_BRIDGE_LOG = Join-Path $Repo 'logs\bridge.log'
     $gameArgs = @('-debug_mode')
-    if ($Save) { $gameArgs += "-loadsave=$Save" } else { $gameArgs += '-continuelastsave' }
+    if ($NewTag) {
+        $gameArgs += @('-skip', "-start_tag=$NewTag")
+    } elseif ($Save) {
+        $gameArgs += "-loadsave=$Save"
+    } else {
+        $gameArgs += '-continuelastsave'
+    }
     if ($NoNotifications) { $gameArgs += '-no_notifications' }   # 不弹窗、不因事件自动暂停
     $gameArgs += $ExtraArgs
     Write-Host "[信息] 启动 $Exe $($gameArgs -join ' ')"
